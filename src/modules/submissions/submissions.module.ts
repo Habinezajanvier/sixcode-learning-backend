@@ -1,0 +1,19 @@
+import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+
+import { ExerciseEntity } from '@/database/models/exercises.models';
+import { SubmissionEntity } from '@/database/models/submissions.models';
+import { ProgressModule } from '../progress/progress.module';
+import { SubmissionsController } from './submissions.controller';
+import { SubmissionsService } from './submissions.service';
+
+@Module({
+  imports: [
+    TypeOrmModule.forFeature([SubmissionEntity, ExerciseEntity]),
+    ProgressModule,
+  ],
+  controllers: [SubmissionsController],
+  providers: [SubmissionsService],
+  exports: [SubmissionsService],
+})
+export class SubmissionsModule {}

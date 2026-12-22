@@ -1,0 +1,51 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
+
+import { CreateLessonDto } from './dto/create-lesson.dto';
+import { GetLessonsDto } from './dto/get-lessons.dto';
+import { UpdateLessonDto } from './dto/update-lesson.dto';
+import { LessonsService } from './lessons.service';
+
+@ApiTags('Lessons')
+@Controller('lessons')
+export class LessonsController {
+  constructor(private readonly lessonsService: LessonsService) {}
+
+  @Post()
+  create(@Body() dto: CreateLessonDto) {
+    return this.lessonsService.create(dto);
+  }
+
+  @Get()
+  findAll(@Query() query: GetLessonsDto) {
+    return this.lessonsService.findAll(query);
+  }
+
+  @Get(':id')
+  findOne(@Param('id', ParseUUIDPipe) id: string) {
+    return this.lessonsService.findById(id);
+  }
+
+  @Patch(':id')
+  update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateLessonDto) {
+    return this.lessonsService.update(id, dto);
+  }
+
+  @Delete(':id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  remove(@Param('id', ParseUUIDPipe) id: string) {
+    return this.lessonsService.remove(id);
+  }
+}

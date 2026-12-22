@@ -1,0 +1,11 @@
+node_modules
+dist
+coverage
+logs
+db-logs
+.git
+.github
+.vscode
+.env
+*.log
+*.md

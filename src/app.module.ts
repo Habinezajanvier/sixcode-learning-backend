@@ -1,0 +1,48 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
+import { TypeOrmModule } from '@nestjs/typeorm';
+
+import { HttpExceptionFilter } from './common/http-exception.filter';
+import { ResponseInterceptor } from './common/response.interceptor';
+import dbConnection, { DbConnection } from './database';
+import { AssessmentProfilesModule } from './modules/assessment-profiles/assessment-profiles.module';
+import { ContestsModule } from './modules/contests/contests.module';
+import { CourseModulesModule } from './modules/course-modules/course-modules.module';
+import { CoursesModule } from './modules/courses/courses.module';
+import { ExecutionProfilesModule } from './modules/execution-profiles/execution-profiles.module';
+import { ExercisesModule } from './modules/exercises/exercises.module';
+import { HealthModule } from './modules/health/health.module';
+import { LearningPathsModule } from './modules/learning-paths/learning-paths.module';
+import { LessonsModule } from './modules/lessons/lessons.module';
+import { ProgressModule } from './modules/progress/progress.module';
+import { SubmissionsModule } from './modules/submissions/submissions.module';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true }),
+    TypeOrmModule.forRootAsync({
+      useFactory: () => dbConnection.options,
+      dataSourceFactory: async () => {
+        await DbConnection.instance.initializeDb();
+        return dbConnection;
+      },
+    }),
+    HealthModule,
+    LearningPathsModule,
+    CoursesModule,
+    CourseModulesModule,
+    LessonsModule,
+    ExercisesModule,
+    ExecutionProfilesModule,
+    AssessmentProfilesModule,
+    SubmissionsModule,
+    ProgressModule,
+    ContestsModule,
+  ],
+  providers: [
+    { provide: APP_INTERCEPTOR, useClass: ResponseInterceptor },
+    { provide: APP_FILTER, useClass: HttpExceptionFilter },
+  ],
+})
+export class AppModule {}

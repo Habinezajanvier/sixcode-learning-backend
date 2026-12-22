@@ -1,0 +1,33 @@
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER_DEV:-postgres}
+      POSTGRES_PASSWORD: ${DB_PASS_DEV:-postgres}
+      POSTGRES_DB: ${DB_NAME_DEV:-sixcode_learning}
+    ports:
+      - ${DB_PORT_DEV:-5432}:5432
+    volumes:
+      - db_data:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build: .
+    profiles: [api]
+    env_file: .env
+    environment:
+      DB_HOST_DEV: db
+      DB_PORT_DEV: 5432
+    ports:
+      - ${PORT:-3000}:${PORT:-3000}
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  db_data:

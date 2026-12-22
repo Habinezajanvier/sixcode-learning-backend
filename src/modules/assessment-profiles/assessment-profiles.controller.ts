@@ -1,0 +1,83 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
+
+import { AssessmentProfilesService } from './assessment-profiles.service';
+import { CreateAssessmentProfileDto } from './dto/create-assessment-profile.dto';
+import { GetAssessmentProfilesDto } from './dto/get-assessment-profiles.dto';
+import { CreateTestCaseDto, UpdateTestCaseDto } from './dto/test-case.dto';
+import { UpdateAssessmentProfileDto } from './dto/update-assessment-profile.dto';
+
+@ApiTags('Assessment profiles')
+@Controller('assessment-profiles')
+export class AssessmentProfilesController {
+  constructor(
+    private readonly assessmentProfilesService: AssessmentProfilesService,
+  ) {}
+
+  @Post()
+  create(@Body() dto: CreateAssessmentProfileDto) {
+    return this.assessmentProfilesService.create(dto);
+  }
+
+  @Get()
+  findAll(@Query() query: GetAssessmentProfilesDto) {
+    return this.assessmentProfilesService.findAll(query);
+  }
+
+  @Get(':id')
+  findOne(@Param('id', ParseUUIDPipe) id: string) {
+    return this.assessmentProfilesService.findOne(id);
+  }
+
+  @Patch(':id')
+  update(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateAssessmentProfileDto,
+  ) {
+    return this.assessmentProfilesService.update(id, dto);
+  }
+
+  @Delete(':id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  remove(@Param('id', ParseUUIDPipe) id: string) {
+    return this.assessmentProfilesService.remove(id);
+  }
+
+  @Post(':id/test-cases')
+  addTestCase(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreateTestCaseDto,
+  ) {
+    return this.assessmentProfilesService.addTestCase(id, dto);
+  }
+
+  @Patch(':id/test-cases/:testCaseId')
+  updateTestCase(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('testCaseId', ParseUUIDPipe) testCaseId: string,
+    @Body() dto: UpdateTestCaseDto,
+  ) {
+    return this.assessmentProfilesService.updateTestCase(id, testCaseId, dto);
+  }
+
+  @Delete(':id/test-cases/:testCaseId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  removeTestCase(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('testCaseId', ParseUUIDPipe) testCaseId: string,
+  ) {
+    return this.assessmentProfilesService.removeTestCase(id, testCaseId);
+  }
+}
