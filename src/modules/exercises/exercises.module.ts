@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import {
   ExerciseEntity,
   ExerciseFileEntity,
+  ExerciseLanguageEntity,
 } from '@/database/models/exercises.models';
 import { LessonEntity } from '@/database/models/lessons.models';
 import { ExercisesController } from './exercises.controller';
@@ -14,6 +15,7 @@ import { ExercisesService } from './exercises.service';
     TypeOrmModule.forFeature([
       ExerciseEntity,
       ExerciseFileEntity,
+      ExerciseLanguageEntity,
       LessonEntity,
     ]),
   ],

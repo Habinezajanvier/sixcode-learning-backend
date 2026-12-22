@@ -1,10 +1,15 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 
 import {
   ExerciseEntity,
   ExerciseFileEntity,
+  ExerciseLanguageEntity,
 } from '@/database/models/exercises.models';
 import { LessonEntity } from '@/database/models/lessons.models';
 import { paginate } from '@/helpers/pagination.helper';
@@ -14,6 +19,10 @@ import {
   CreateExerciseFileDto,
   UpdateExerciseFileDto,
 } from './dto/exercise-file.dto';
+import {
+  CreateExerciseLanguageDto,
+  UpdateExerciseLanguageDto,
+} from './dto/exercise-language.dto';
 import { GetExercisesDto } from './dto/get-exercises.dto';
 import { UpdateExerciseDto } from './dto/update-exercise.dto';
 
@@ -25,6 +34,9 @@ export class ExercisesService {
 
     @InjectRepository(ExerciseFileEntity)
     private readonly fileRepo: Repository<ExerciseFileEntity>,
+
+    @InjectRepository(ExerciseLanguageEntity)
+    private readonly languageRepo: Repository<ExerciseLanguageEntity>,
 
     @InjectRepository(LessonEntity)
     private readonly lessonRepo: Repository<LessonEntity>,
@@ -73,16 +85,30 @@ export class ExercisesService {
     return paginate(qb, query);
   }
 
-  findOne(id: string) {
-    return findOneOrFail(
-      this.exerciseRepo,
-      {
-        where: { id },
-        relations: { files: true, executionProfile: true },
-        order: { files: { filePath: 'ASC' } },
-      },
-      'Exercise',
-    );
+  async findOne(id: string) {
+    const exercise = await this.exerciseRepo
+      .createQueryBuilder('exercise')
+      .leftJoinAndSelect('exercise.languages', 'language')
+      .leftJoin('language.executionProfile', 'profile')
+      .addSelect([
+        'profile.id',
+        'profile.name',
+        'profile.runtimeType',
+        'profile.language',
+        'profile.languageVersion',
+        'profile.executionMode',
+        'profile.entryPoint',
+      ])
+      .leftJoinAndSelect('exercise.files', 'file')
+      .where('exercise.id = :id', { id })
+      .orderBy('language.position', 'ASC')
+      .addOrderBy('language.createdAt', 'ASC')
+      .addOrderBy('file.filePath', 'ASC')
+      .getOne();
+
+    if (!exercise) throw new NotFoundException('Exercise not found');
+
+    return exercise;
   }
 
   async update(id: string, dto: UpdateExerciseDto) {
@@ -99,8 +125,69 @@ export class ExercisesService {
     await this.exerciseRepo.remove(exercise);
   }
 
+  addLanguage(exerciseId: string, dto: CreateExerciseLanguageDto) {
+    return this.withLockedExercise(exerciseId, async (manager) => {
+      const hasLanguages = await manager.existsBy(ExerciseLanguageEntity, {
+        exerciseId,
+      });
+      const isDefault = dto.isDefault ?? !hasLanguages;
+
+      if (isDefault) await this.clearDefaultLanguage(manager, exerciseId);
+
+      return manager.save(
+        manager.create(ExerciseLanguageEntity, {
+          ...dto,
+          exerciseId,
+          isDefault,
+        }),
+      );
+    });
+  }
+
+  updateLanguage(
+    exerciseId: string,
+    languageId: string,
+    dto: UpdateExerciseLanguageDto,
+  ) {
+    return this.withLockedExercise(exerciseId, async (manager) => {
+      const language = await this.findLanguage(manager, exerciseId, languageId);
+
+      if (dto.isDefault === false && language.isDefault) {
+        throw new BadRequestException(
+          'Set another language as the default instead',
+        );
+      }
+      if (dto.isDefault && !language.isDefault) {
+        await this.clearDefaultLanguage(manager, exerciseId);
+      }
+
+      return manager.save(manager.merge(ExerciseLanguageEntity, language, dto));
+    });
+  }
+
+  removeLanguage(exerciseId: string, languageId: string) {
+    return this.withLockedExercise(exerciseId, async (manager) => {
+      const language = await this.findLanguage(manager, exerciseId, languageId);
+
+      await manager.remove(language);
+
+      if (!language.isDefault) return;
+
+      const next = await manager.findOne(ExerciseLanguageEntity, {
+        where: { exerciseId },
+        order: { position: 'ASC', createdAt: 'ASC' },
+      });
+
+      if (next) {
+        next.isDefault = true;
+        await manager.save(next);
+      }
+    });
+  }
+
   async addFile(exerciseId: string, dto: CreateExerciseFileDto) {
     await this.findById(exerciseId);
+    await this.assertLanguageInExercise(exerciseId, dto.exerciseLanguageId);
 
     return this.fileRepo.save(this.fileRepo.create({ ...dto, exerciseId }));
   }
@@ -111,6 +198,8 @@ export class ExercisesService {
     dto: UpdateExerciseFileDto,
   ) {
     const file = await this.findFile(exerciseId, fileId);
+
+    await this.assertLanguageInExercise(exerciseId, dto.exerciseLanguageId);
 
     return this.fileRepo.save(this.fileRepo.merge(file, dto));
   }
@@ -131,6 +220,63 @@ export class ExercisesService {
       { where: { id, exerciseId } },
       'Exercise file',
     );
+  }
+
+  private withLockedExercise<T>(
+    exerciseId: string,
+    work: (manager: EntityManager) => Promise<T>,
+  ) {
+    return this.exerciseRepo.manager.transaction(async (manager) => {
+      const exercise = await manager.findOne(ExerciseEntity, {
+        where: { id: exerciseId },
+        lock: { mode: 'pessimistic_write' },
+      });
+
+      if (!exercise) throw new NotFoundException('Exercise not found');
+
+      return work(manager);
+    });
+  }
+
+  private async findLanguage(
+    manager: EntityManager,
+    exerciseId: string,
+    id: string,
+  ) {
+    const language = await manager.findOneBy(ExerciseLanguageEntity, {
+      id,
+      exerciseId,
+    });
+
+    if (!language) throw new NotFoundException('Exercise language not found');
+
+    return language;
+  }
+
+  private clearDefaultLanguage(manager: EntityManager, exerciseId: string) {
+    return manager.update(
+      ExerciseLanguageEntity,
+      { exerciseId, isDefault: true },
+      { isDefault: false },
+    );
+  }
+
+  private async assertLanguageInExercise(
+    exerciseId: string,
+    exerciseLanguageId?: string | null,
+  ) {
+    if (!exerciseLanguageId) return;
+
+    const belongs = await this.languageRepo.existsBy({
+      id: exerciseLanguageId,
+      exerciseId,
+    });
+
+    if (!belongs) {
+      throw new BadRequestException(
+        'The language must belong to the same exercise as the file',
+      );
+    }
   }
 
   private async assertLessonInModule(exercise: ExerciseEntity) {

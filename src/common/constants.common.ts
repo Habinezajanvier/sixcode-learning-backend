@@ -41,6 +41,16 @@ export enum ExecutionMode {
   INTERACTIVE = 'interactive',
 }
 
+export enum ExecutionProvider {
+  JUDGE0 = 'judge0',
+  BROWSER = 'browser',
+}
+
+export enum NetworkAccess {
+  DISABLED = 'disabled',
+  ENABLED = 'enabled',
+}
+
 export enum AssessmentType {
   TEST_SUITE = 'test_suite',
   OUTPUT_MATCH = 'output_match',

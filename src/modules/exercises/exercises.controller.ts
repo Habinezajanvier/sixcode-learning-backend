@@ -20,6 +20,10 @@ import {
   CreateExerciseFileDto,
   UpdateExerciseFileDto,
 } from './dto/exercise-file.dto';
+import {
+  CreateExerciseLanguageDto,
+  UpdateExerciseLanguageDto,
+} from './dto/exercise-language.dto';
 import { GetExercisesDto } from './dto/get-exercises.dto';
 import { UpdateExerciseDto } from './dto/update-exercise.dto';
 import { ExercisesService } from './exercises.service';
@@ -59,6 +63,35 @@ export class ExercisesController {
   @HttpCode(HttpStatus.NO_CONTENT)
   remove(@Param('id', ParseUUIDPipe) id: string) {
     return this.exercisesService.remove(id);
+  }
+
+  @Permissions(Permission.ACADEMY)
+  @Post(':id/languages')
+  addLanguage(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreateExerciseLanguageDto,
+  ) {
+    return this.exercisesService.addLanguage(id, dto);
+  }
+
+  @Permissions(Permission.ACADEMY)
+  @Patch(':id/languages/:languageId')
+  updateLanguage(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('languageId', ParseUUIDPipe) languageId: string,
+    @Body() dto: UpdateExerciseLanguageDto,
+  ) {
+    return this.exercisesService.updateLanguage(id, languageId, dto);
+  }
+
+  @Permissions(Permission.ACADEMY)
+  @Delete(':id/languages/:languageId')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  removeLanguage(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('languageId', ParseUUIDPipe) languageId: string,
+  ) {
+    return this.exercisesService.removeLanguage(id, languageId);
   }
 
   @Permissions(Permission.ACADEMY)
