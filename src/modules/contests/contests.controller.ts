@@ -13,6 +13,8 @@ import {
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 
+import { Permission } from '@/common/constants.common';
+import { Permissions } from '@/common/decorators/permission.decorator';
 import { PaginationDto } from '@/common/pagination.dto';
 import {
   CreateContestExerciseDto,
@@ -31,6 +33,7 @@ import { ContestsService } from './contests.service';
 export class ContestsController {
   constructor(private readonly contestsService: ContestsService) {}
 
+  @Permissions(Permission.ACADEMY)
   @Post()
   create(@Body() dto: CreateContestDto) {
     return this.contestsService.create(dto);
@@ -46,6 +49,7 @@ export class ContestsController {
     return this.contestsService.findOne(id);
   }
 
+  @Permissions(Permission.ACADEMY)
   @Patch(':id')
   update(
     @Param('id', ParseUUIDPipe) id: string,
@@ -54,12 +58,14 @@ export class ContestsController {
     return this.contestsService.update(id, dto);
   }
 
+  @Permissions(Permission.ACADEMY)
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   remove(@Param('id', ParseUUIDPipe) id: string) {
     return this.contestsService.remove(id);
   }
 
+  @Permissions(Permission.ACADEMY)
   @Post(':id/exercises')
   addExercise(
     @Param('id', ParseUUIDPipe) id: string,
@@ -68,6 +74,7 @@ export class ContestsController {
     return this.contestsService.addExercise(id, dto);
   }
 
+  @Permissions(Permission.ACADEMY)
   @Patch(':id/exercises/:contestExerciseId')
   updateExercise(
     @Param('id', ParseUUIDPipe) id: string,
@@ -77,6 +84,7 @@ export class ContestsController {
     return this.contestsService.updateExercise(id, contestExerciseId, dto);
   }
 
+  @Permissions(Permission.ACADEMY)
   @Delete(':id/exercises/:contestExerciseId')
   @HttpCode(HttpStatus.NO_CONTENT)
   removeExercise(
@@ -86,6 +94,7 @@ export class ContestsController {
     return this.contestsService.removeExercise(id, contestExerciseId);
   }
 
+  @Permissions(Permission.ACADEMY)
   @Get(':id/participants')
   findParticipants(
     @Param('id', ParseUUIDPipe) id: string,
@@ -102,6 +111,7 @@ export class ContestsController {
     return this.contestsService.leaderboard(id, query);
   }
 
+  @Permissions(Permission.ACADEMY)
   @Get(':id/events')
   findEvents(
     @Param('id', ParseUUIDPipe) id: string,

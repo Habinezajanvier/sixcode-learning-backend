@@ -13,6 +13,8 @@ import {
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 
+import { Permission } from '@/common/constants.common';
+import { Permissions } from '@/common/decorators/permission.decorator';
 import { CreateLessonDto } from './dto/create-lesson.dto';
 import { GetLessonsDto } from './dto/get-lessons.dto';
 import { UpdateLessonDto } from './dto/update-lesson.dto';
@@ -23,6 +25,7 @@ import { LessonsService } from './lessons.service';
 export class LessonsController {
   constructor(private readonly lessonsService: LessonsService) {}
 
+  @Permissions(Permission.ACADEMY)
   @Post()
   create(@Body() dto: CreateLessonDto) {
     return this.lessonsService.create(dto);
@@ -38,11 +41,13 @@ export class LessonsController {
     return this.lessonsService.findById(id);
   }
 
+  @Permissions(Permission.ACADEMY)
   @Patch(':id')
   update(@Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateLessonDto) {
     return this.lessonsService.update(id, dto);
   }
 
+  @Permissions(Permission.ACADEMY)
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   remove(@Param('id', ParseUUIDPipe) id: string) {

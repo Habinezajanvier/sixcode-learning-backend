@@ -13,6 +13,8 @@ import {
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 
+import { Permission } from '@/common/constants.common';
+import { Permissions } from '@/common/decorators/permission.decorator';
 import { CreateExerciseDto } from './dto/create-exercise.dto';
 import {
   CreateExerciseFileDto,
@@ -27,6 +29,7 @@ import { ExercisesService } from './exercises.service';
 export class ExercisesController {
   constructor(private readonly exercisesService: ExercisesService) {}
 
+  @Permissions(Permission.ACADEMY)
   @Post()
   create(@Body() dto: CreateExerciseDto) {
     return this.exercisesService.create(dto);
@@ -42,6 +45,7 @@ export class ExercisesController {
     return this.exercisesService.findOne(id);
   }
 
+  @Permissions(Permission.ACADEMY)
   @Patch(':id')
   update(
     @Param('id', ParseUUIDPipe) id: string,
@@ -50,12 +54,14 @@ export class ExercisesController {
     return this.exercisesService.update(id, dto);
   }
 
+  @Permissions(Permission.ACADEMY)
   @Delete(':id')
   @HttpCode(HttpStatus.NO_CONTENT)
   remove(@Param('id', ParseUUIDPipe) id: string) {
     return this.exercisesService.remove(id);
   }
 
+  @Permissions(Permission.ACADEMY)
   @Post(':id/files')
   addFile(
     @Param('id', ParseUUIDPipe) id: string,
@@ -64,6 +70,7 @@ export class ExercisesController {
     return this.exercisesService.addFile(id, dto);
   }
 
+  @Permissions(Permission.ACADEMY)
   @Patch(':id/files/:fileId')
   updateFile(
     @Param('id', ParseUUIDPipe) id: string,
@@ -73,6 +80,7 @@ export class ExercisesController {
     return this.exercisesService.updateFile(id, fileId, dto);
   }
 
+  @Permissions(Permission.ACADEMY)
   @Delete(':id/files/:fileId')
   @HttpCode(HttpStatus.NO_CONTENT)
   removeFile(

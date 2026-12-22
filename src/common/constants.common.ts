@@ -1,4 +1,11 @@
-export const LEARNER_REFERENCE_HEADER = 'x-learner-reference';
+export enum Role {
+  ADMIN = 'ADMIN',
+  USER = 'USER',
+}
+
+export enum Permission {
+  ACADEMY = 'academy',
+}
 
 export enum PublicationStatus {
   DRAFT = 'draft',

@@ -39,6 +39,8 @@ src/
 │   ├── create.ts            creates the database if it is missing
 │   ├── models/              entities, one file per domain (*.models.ts)
 │   └── migrations/
+├── guards/                  AuthGuard and PermissionsGuard, applied globally
+├── types/                   shared types such as the authenticated user
 ├── helpers/                 pagination and repository helpers
 ├── utils/                   logger, TypeORM logger, column transformers, enum helpers
 └── modules/                 one folder per feature: *.module.ts, *.controller.ts, *.service.ts, dto/
@@ -46,6 +48,7 @@ src/
 
 | Module | Route | Responsibility |
 |---|---|---|
+| `auth` | `/auth/login`, `/auth/me` | Login through the SixCode platform, current user |
 | `learning-paths` | `/learning-paths` | Top-level learning tracks |
 | `courses` | `/courses` | Courses in a path |
 | `course-modules` | `/modules` | Modules in a course |
@@ -73,7 +76,16 @@ src/
 | Deleting a row that other rows still reference | `409` |
 | Check constraint | `400` |
 
-**Learner identity.** Authentication is not built yet. Endpoints that act for a learner read the `x-learner-reference` header through the `@Learner()` decorator. When authentication is added, only that decorator needs to change.
+**Authentication.** User accounts, roles and permissions live on the SixCode platform (`SIXCODE_API_URL`). `POST /auth/login` forwards the credentials to the platform and returns its response, including the token. Every other endpoint needs an `Authorization: Bearer <token>` header unless it is marked `@Public()`. `AuthGuard` resolves the token through the platform's `GET /auth/me` and caches the user for `AUTH_CACHE_TTL_SECONDS`, so a locked account or a revoked permission takes effect within that window. Controllers read the user with `@CurrentUser()`, and the learner's id with `@CurrentUser('id')`. That id is stored as `learner_reference`.
+
+**Roles and permissions.** These follow the platform's model. A user with the `ADMIN` role holds every permission. Other users hold the union of their staff roles' permissions and any permissions granted to them directly. Gate an endpoint with `@Permissions(Permission.ACADEMY)`; with several permissions, any one of them is enough. Permission keys must match the platform's list in `apps/api/src/lib/rbac.ts`.
+
+| Area | Who can use it |
+|---|---|
+| Reading learning paths, courses, modules, lessons, exercises and contests, and contest leaderboards | Any signed-in user |
+| Progress, submissions, contest registration and contest submissions | Any signed-in user, acting for themselves |
+| Creating, changing and deleting learning content and contests; contest participants and events | `academy` |
+| Execution profiles and assessment profiles, including test cases | `academy` |
 
 **Entities.** Primary keys are UUIDs and timestamps are `timestamptz`. Enum columns are stored as `varchar` and guarded by a `CHECK` constraint generated from the TypeScript enum. Records that never change after they are written (execution jobs and results, assessment results, contest submissions and events) have no `updated_at`.
 

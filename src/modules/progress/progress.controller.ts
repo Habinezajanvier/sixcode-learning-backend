@@ -13,35 +13,31 @@ import {
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 
-import {
-  ApiLearnerHeader,
-  Learner,
-} from '@/common/decorators/learner.decorator';
+import { CurrentUser } from '@/common/decorators/user.decorator';
 import { EnrollDto } from './dto/enroll.dto';
 import { GetProgressDto } from './dto/get-progress.dto';
 import { UpdateLessonProgressDto } from './dto/update-lesson-progress.dto';
 import { ProgressService } from './progress.service';
 
 @ApiTags('Progress')
-@ApiLearnerHeader()
 @Controller('progress')
 export class ProgressController {
   constructor(private readonly progressService: ProgressService) {}
 
   @Post('enrollments')
-  enroll(@Learner() learner: string, @Body() dto: EnrollDto) {
+  enroll(@CurrentUser('id') learner: string, @Body() dto: EnrollDto) {
     return this.progressService.enroll(learner, dto.learningPathId);
   }
 
   @Get('enrollments')
-  findEnrollments(@Learner() learner: string) {
+  findEnrollments(@CurrentUser('id') learner: string) {
     return this.progressService.findEnrollments(learner);
   }
 
   @Delete('enrollments/:learningPathId')
   @HttpCode(HttpStatus.NO_CONTENT)
   drop(
-    @Learner() learner: string,
+    @CurrentUser('id') learner: string,
     @Param('learningPathId', ParseUUIDPipe) learningPathId: string,
   ) {
     return this.progressService.drop(learner, learningPathId);
@@ -49,7 +45,7 @@ export class ProgressController {
 
   @Get('learning-paths/:learningPathId')
   learningPathProgress(
-    @Learner() learner: string,
+    @CurrentUser('id') learner: string,
     @Param('learningPathId', ParseUUIDPipe) learningPathId: string,
   ) {
     return this.progressService.learningPathProgress(learner, learningPathId);
@@ -57,7 +53,7 @@ export class ProgressController {
 
   @Get('courses/:courseId')
   courseProgress(
-    @Learner() learner: string,
+    @CurrentUser('id') learner: string,
     @Param('courseId', ParseUUIDPipe) courseId: string,
   ) {
     return this.progressService.courseProgress(learner, courseId);
@@ -65,7 +61,7 @@ export class ProgressController {
 
   @Get('lessons')
   findLessonProgress(
-    @Learner() learner: string,
+    @CurrentUser('id') learner: string,
     @Query() query: GetProgressDto,
   ) {
     return this.progressService.findLessonProgress(learner, query);
@@ -73,7 +69,7 @@ export class ProgressController {
 
   @Put('lessons/:lessonId')
   updateLessonProgress(
-    @Learner() learner: string,
+    @CurrentUser('id') learner: string,
     @Param('lessonId', ParseUUIDPipe) lessonId: string,
     @Body() dto: UpdateLessonProgressDto,
   ) {
@@ -86,7 +82,7 @@ export class ProgressController {
 
   @Get('exercises')
   findExerciseProgress(
-    @Learner() learner: string,
+    @CurrentUser('id') learner: string,
     @Query() query: GetProgressDto,
   ) {
     return this.progressService.findExerciseProgress(learner, query);

@@ -13,6 +13,8 @@ import {
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 
+import { Permission } from '@/common/constants.common';
+import { Permissions } from '@/common/decorators/permission.decorator';
 import { AssessmentProfilesService } from './assessment-profiles.service';
 import { CreateAssessmentProfileDto } from './dto/create-assessment-profile.dto';
 import { GetAssessmentProfilesDto } from './dto/get-assessment-profiles.dto';
@@ -20,6 +22,7 @@ import { CreateTestCaseDto, UpdateTestCaseDto } from './dto/test-case.dto';
 import { UpdateAssessmentProfileDto } from './dto/update-assessment-profile.dto';
 
 @ApiTags('Assessment profiles')
+@Permissions(Permission.ACADEMY)
 @Controller('assessment-profiles')
 export class AssessmentProfilesController {
   constructor(

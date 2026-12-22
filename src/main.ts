@@ -30,6 +30,8 @@ async function bootstrap() {
       .setTitle('Sixcode Learning API')
       .setDescription('Learning platform for developers')
       .setVersion('1.0')
+      .addBearerAuth()
+      .addSecurityRequirements('bearer')
       .build();
 
     SwaggerModule.setup(
