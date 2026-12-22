@@ -153,6 +153,18 @@ export enum ExecutionRunStatus {
   INTERNAL_ERROR = 'internal_error',
 }
 
+export enum CompilationStatus {
+  NOT_REQUIRED = 'not_required',
+  SUCCEEDED = 'succeeded',
+  FAILED = 'failed',
+}
+
+export enum ExecutionState {
+  QUEUED = 'queued',
+  RUNNING = 'running',
+  FINISHED = 'finished',
+}
+
 export enum AssessmentStatus {
   PENDING = 'pending',
   COMPLETED = 'completed',
