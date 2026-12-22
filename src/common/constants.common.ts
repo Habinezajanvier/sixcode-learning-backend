@@ -134,3 +134,17 @@ export enum ExerciseProgressStatus {
   ATTEMPTED = 'attempted',
   PASSED = 'passed',
 }
+
+export enum FileStatus {
+  ACTIVE = 'active',
+  QUARANTINED = 'quarantined',
+  FAILED = 'failed',
+  DELETED = 'deleted',
+}
+
+export enum FileMigrationStatus {
+  PENDING = 'pending',
+  PROCESSING = 'processing',
+  COMPLETED = 'completed',
+  FAILED = 'failed',
+}
