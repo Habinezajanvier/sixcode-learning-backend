@@ -18,6 +18,7 @@ import {
   AssessmentType,
   FeedbackVisibility,
   GradingStrategy,
+  RoundingMode,
 } from '@/common/constants.common';
 import { ComparisonConfigDto } from './comparison.dto';
 
@@ -43,6 +44,16 @@ export class CreateAssessmentProfileDto {
   @IsOptional()
   @IsBoolean()
   weightedTestCases?: boolean;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(2)
+  scorePrecision?: number;
+
+  @IsOptional()
+  @IsEnum(RoundingMode)
+  roundingMode?: RoundingMode;
 
   @IsOptional()
   @IsBoolean()

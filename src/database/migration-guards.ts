@@ -16,3 +16,16 @@ export async function assertTablesEmpty(
     }
   }
 }
+
+export async function assertNoRowsMatch(
+  queryRunner: QueryRunner,
+  table: string,
+  condition: string,
+  reason: string,
+) {
+  const [{ found }] = (await queryRunner.query(
+    `SELECT EXISTS (SELECT 1 FROM "${table}" WHERE ${condition}) AS "found"`,
+  )) as { found: boolean }[];
+
+  if (found) throw new Error(`"${table}" has rows that ${reason}`);
+}

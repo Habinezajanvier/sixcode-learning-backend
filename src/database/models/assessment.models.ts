@@ -15,6 +15,7 @@ import {
   ComparisonMode,
   FeedbackVisibility,
   GradingStrategy,
+  RoundingMode,
   TestCaseResultStatus,
   TestFailureReason,
   TestType,
@@ -51,6 +52,8 @@ export interface AssessmentRules {
   gradingStrategy: GradingStrategy;
   passingPercentage: number;
   weightedTestCases: boolean;
+  scorePrecision: number;
+  roundingMode: RoundingMode;
   stopOnFirstFailure: boolean;
   feedbackVisibility: FeedbackVisibility;
   requiresManualReview: boolean;
@@ -109,7 +112,9 @@ export interface TestExecutionSummary {
 @Check(enumCheck('assessment_type', AssessmentType))
 @Check(enumCheck('grading_strategy', GradingStrategy))
 @Check(enumCheck('feedback_visibility', FeedbackVisibility))
+@Check(enumCheck('rounding_mode', RoundingMode))
 @Check('"passing_percentage" BETWEEN 0 AND 100')
+@Check('"score_precision" BETWEEN 0 AND 2')
 @Check('"timeout" > 0')
 @Check(`"grading_strategy" <> 'manual' OR "requires_manual_review"`)
 export class AssessmentProfileEntity extends BaseModel {
@@ -139,6 +144,17 @@ export class AssessmentProfileEntity extends BaseModel {
 
   @Column({ name: 'weighted_test_cases', default: false })
   weightedTestCases: boolean;
+
+  @Column({ name: 'score_precision', type: 'int', default: 2 })
+  scorePrecision: number;
+
+  @Column({
+    name: 'rounding_mode',
+    type: 'varchar',
+    length: 50,
+    default: RoundingMode.HALF_UP,
+  })
+  roundingMode: RoundingMode;
 
   @Column({ name: 'stop_on_first_failure', default: false })
   stopOnFirstFailure: boolean;

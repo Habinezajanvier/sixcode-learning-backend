@@ -2,7 +2,7 @@ import { join } from 'path';
 import { DataSource } from 'typeorm';
 
 import config, { env } from '@/database/config';
-import { MigrationClass } from './migrations';
+import { MigrationClass, migrations as allMigrations } from './migrations';
 
 export function testDataSource(migrations: MigrationClass[]) {
   if (env !== 'test') {
@@ -41,6 +41,10 @@ export async function migratedDataSource(
   await db.runMigrations();
 
   return db;
+}
+
+export function latestDataSource() {
+  return migratedDataSource(allMigrations);
 }
 
 export async function pendingSchemaChanges(dataSource: DataSource) {

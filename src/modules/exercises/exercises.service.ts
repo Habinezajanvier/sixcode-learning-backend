@@ -6,6 +6,11 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 
+import {
+  ExerciseVisibility,
+  Permission,
+  PublicationStatus,
+} from '@/common/constants.common';
 import { AssessmentProfileEntity } from '@/database/models/assessment.models';
 import {
   ExerciseEntity,
@@ -14,7 +19,9 @@ import {
 } from '@/database/models/exercises.models';
 import { LessonEntity } from '@/database/models/lessons.models';
 import { paginate } from '@/helpers/pagination.helper';
+import { hasPermission } from '@/helpers/permission.helper';
 import { findOneOrFail } from '@/helpers/repository.helper';
+import type { AuthUser } from '@/types/auth';
 import {
   assessmentRulesErrors,
   profileRules,
@@ -31,6 +38,13 @@ import {
 } from './dto/exercise-language.dto';
 import { GetExercisesDto } from './dto/get-exercises.dto';
 import { UpdateExerciseDto } from './dto/update-exercise.dto';
+
+const LEARNER_VISIBLE =
+  'exercise.status = :visibleStatus AND exercise.visibility = :visibleTo';
+const LEARNER_VISIBLE_PARAMS = {
+  visibleStatus: PublicationStatus.PUBLISHED,
+  visibleTo: ExerciseVisibility.PUBLIC,
+};
 
 @Injectable()
 export class ExercisesService {
@@ -60,8 +74,12 @@ export class ExercisesService {
     return this.exerciseRepo.save(exercise);
   }
 
-  findAll(query: GetExercisesDto) {
+  findAll(query: GetExercisesDto, user: AuthUser) {
     const qb = this.exerciseRepo.createQueryBuilder('exercise');
+
+    if (!hasPermission(user, Permission.ACADEMY)) {
+      qb.andWhere(LEARNER_VISIBLE, LEARNER_VISIBLE_PARAMS);
+    }
 
     if (query.moduleId) {
       qb.andWhere('exercise.moduleId = :moduleId', {
@@ -86,6 +104,11 @@ export class ExercisesService {
         exerciseType: query.exerciseType,
       });
     }
+    if (query.visibility) {
+      qb.andWhere('exercise.visibility = :visibility', {
+        visibility: query.visibility,
+      });
+    }
     if (query.search) {
       qb.andWhere('exercise.title ILIKE :search', {
         search: `%${query.search}%`,
@@ -95,8 +118,8 @@ export class ExercisesService {
     return paginate(qb, query);
   }
 
-  async findOne(id: string) {
-    const exercise = await this.exerciseRepo
+  async findOne(id: string, user: AuthUser) {
+    const qb = this.exerciseRepo
       .createQueryBuilder('exercise')
       .leftJoinAndSelect('exercise.languages', 'language')
       .leftJoin('language.executionProfile', 'profile')
@@ -113,8 +136,13 @@ export class ExercisesService {
       .where('exercise.id = :id', { id })
       .orderBy('language.position', 'ASC')
       .addOrderBy('language.createdAt', 'ASC')
-      .addOrderBy('file.filePath', 'ASC')
-      .getOne();
+      .addOrderBy('file.filePath', 'ASC');
+
+    if (!hasPermission(user, Permission.ACADEMY)) {
+      qb.andWhere(LEARNER_VISIBLE, LEARNER_VISIBLE_PARAMS);
+    }
+
+    const exercise = await qb.getOne();
 
     if (!exercise) throw new NotFoundException('Exercise not found');
 

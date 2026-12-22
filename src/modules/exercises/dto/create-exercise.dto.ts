@@ -17,6 +17,7 @@ import {
 import {
   Difficulty,
   ExerciseType,
+  ExerciseVisibility,
   PublicationStatus,
 } from '@/common/constants.common';
 import { AssessmentOverridesDto } from '../../assessment-profiles/dto/assessment-overrides.dto';
@@ -111,4 +112,8 @@ export class CreateExerciseDto {
   @IsOptional()
   @IsEnum(PublicationStatus)
   status?: PublicationStatus;
+
+  @IsOptional()
+  @IsEnum(ExerciseVisibility)
+  visibility?: ExerciseVisibility;
 }

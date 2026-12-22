@@ -82,9 +82,9 @@ src/
 
 | Area | Who can use it |
 |---|---|
-| Reading learning paths, courses, modules, lessons, exercises and contests, and contest leaderboards | Any signed-in user |
+| Reading learning paths, courses, modules, lessons, exercises and contests, and contest leaderboards | Any signed-in user. Learners see only published, public exercises and published contests (never drafts). A private contest is visible only to its participants or through its invite link, and a contest's exercises appear once it is active |
 | Progress, submissions, contest registration and contest submissions | Any signed-in user, acting for themselves |
-| Creating, changing and deleting learning content and contests; contest participants and events | `academy` |
+| Creating, changing and deleting learning content and contests; contest invite codes, participants and events | `academy` |
 | Execution profiles and assessment profiles, including test cases | `academy` |
 
 **Entities.** Primary keys are UUIDs and timestamps are `timestamptz`. Enum columns are stored as `varchar` and guarded by a `CHECK` constraint generated from the TypeScript enum. Records that never change after they are written (execution jobs and results, assessment results, contest submissions and events) have no `updated_at`.
@@ -102,7 +102,11 @@ The schema follows the initial ERD, with these changes:
 - **Execution settings.** An execution profile describes how code runs (provider, language and version, commands, limits, environment, network and sandbox rules). An exercise may tighten or relax the time and memory limits; `resolveExecutionSettings` merges the two.
 - **Assessment profiles** hold the grading rules (strategy, passing percentage, weighting, comparison, feedback visibility, manual review) and their test cases. An exercise can override some rules in `assessment_overrides`; its `max_score` is the maximum for every strategy.
 - **Assessment versions.** `assessment_profile_versions` stores an immutable snapshot of a profile and its enabled test cases. A new version is created only when the content changes (compared by checksum). Submissions and assessment results reference the version they were graded against, so editing or deleting test cases never changes past results.
+- **Grading records.** Profiles set how scores are rounded (`score_precision` of 0–2 decimals, `rounding_mode` of `half_up`, `down` or `up`), which is frozen in each version. `assessment_results.score` is the automatic score and never changes; the submission's `score` is the final score. `manual_reviews` holds reviews (one open review per assessment result; a completed review records the reviewer, score and time), and `score_adjustments` is an append-only record of authorised changes to a final score, with the reason and who made it.
 - **Submissions** keep the source, the language profile, and the execution and assessment settings resolved when they were made. Attempt numbers are unique per learner and exercise. The status follows a fixed lifecycle (`pending → queued → running → executed → assessing → accepted / rejected / awaiting_review`, plus `failed` and `cancelled`), changed only through `SubmissionsService.transition`, which applies each change at most once.
+- **Exercise visibility.** `public` exercises appear in the catalogue and accept practice submissions; `contest_only` exercises are reachable only through a contest.
+- **Contests.** The client sets when a contest starts and ends. Each participant's clock starts at the contest start, or when they register if that is later. An optional `duration_minutes` makes their `deadline_at` the clock start plus the duration, never later than the contest end; without it the deadline is the contest end. Rescheduling a contest moves its participants' clocks, and leaving and registering again keeps the original clock. A private contest has an `invite_code`, shared as a link (`GET /contests/invitations/:code`), which academy users can rotate to retire the old link; learners register with it. A contest can limit submissions per exercise and choose its late-submission policy: `accept_unscored` (the default) records late submissions without scoring them, `reject` refuses them. Each contest exercise can pin an assessment profile version. Contest submissions are numbered per participant and exercise. Best exercise scores record when they were achieved, and results record `last_improved_at`, which breaks ties in favour of whoever reached the score first.
+- **Grading is final.** An accepted or rejected submission cannot be graded again; corrections go through `score_adjustments`.
 - **Execution tracking.** An `execution_jobs` row is one attempt at running a submission; at most one job per submission is queued or running. `execution_runs` stores one normalised result per test case.
 - `json` columns are `jsonb`.
 - `contest_exercise_scores` also has `created_at`.
@@ -121,7 +125,7 @@ Not built yet: the execution worker, which will consume `execution_jobs` and pro
 | `yarn build` / `yarn start:prod` | Compile to `dist/` and run it |
 | `yarn lint` / `yarn format` | ESLint (with fixes) / Prettier |
 | `yarn test` | Unit tests |
-| `yarn test:integration` | Integration tests against the `DB_*_TEST` database (its schema is dropped and rebuilt); needs Node 24.9 or newer |
+| `yarn test:integration` | Integration tests against the `DB_*_TEST` database (its schema is dropped and rebuilt); needs Node 24.9 or newer. `test/migrations/` checks each migration against data in the shape before it; the other suites run on the latest schema |
 | `yarn db:create` | Create the configured database if it does not exist |
 | `yarn migration:generate` | Generate a migration from entity changes |
 | `yarn migration:run` / `yarn migration:revert` | Apply or roll back migrations (`:prod` variants run from `dist/`) |

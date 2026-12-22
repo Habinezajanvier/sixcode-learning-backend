@@ -12,12 +12,16 @@ import {
 import {
   ContestEventType,
   ContestParticipantStatus,
+  ContestScoringStrategy,
   ContestStatus,
   ContestSubmissionStatus,
   ContestVisibility,
+  LateSubmissionPolicy,
+  LeaderboardVisibility,
 } from '../../common/constants.common';
 import { decimalTransformer } from '../../utils/column-transformers';
 import { enumCheck } from '../../utils/enum';
+import { AssessmentProfileVersionEntity } from './assessment.models';
 import { BaseModel, ImmutableModel } from './base.models';
 import { ExerciseEntity } from './exercises.models';
 import { SubmissionEntity } from './submissions.models';
@@ -32,7 +36,16 @@ const score = {
 @Entity('contests')
 @Check(enumCheck('status', ContestStatus))
 @Check(enumCheck('visibility', ContestVisibility))
+@Check(enumCheck('late_submission_policy', LateSubmissionPolicy))
+@Check(enumCheck('leaderboard_visibility', LeaderboardVisibility))
+@Check(enumCheck('scoring_strategy', ContestScoringStrategy))
 @Check('"end_at" > "start_at"')
+@Check('"max_participants" IS NULL OR "max_participants" > 0')
+@Check('"submission_limit" IS NULL OR "submission_limit" > 0')
+@Check(`"visibility" = 'public' OR "invite_code" IS NOT NULL`)
+@Check(
+  `"duration_minutes" IS NULL OR ("duration_minutes" > 0 AND make_interval(mins => "duration_minutes") <= "end_at" - "start_at")`,
+)
 export class ContestEntity extends BaseModel {
   @Column({ length: 255 })
   title: string;
@@ -60,6 +73,9 @@ export class ContestEntity extends BaseModel {
   @Column({ name: 'registration_end_at', type: 'timestamptz', nullable: true })
   registrationEndAt: Date | null;
 
+  @Column({ name: 'duration_minutes', type: 'int', nullable: true })
+  durationMinutes: number | null;
+
   @Column({ type: 'varchar', length: 50, default: ContestStatus.DRAFT })
   @Index()
   status: ContestStatus;
@@ -67,8 +83,45 @@ export class ContestEntity extends BaseModel {
   @Column({ type: 'varchar', length: 50, default: ContestVisibility.PUBLIC })
   visibility: ContestVisibility;
 
+  @Column({
+    name: 'invite_code',
+    type: 'varchar',
+    length: 64,
+    nullable: true,
+    unique: true,
+    select: false,
+  })
+  inviteCode: string | null;
+
   @Column({ name: 'max_participants', type: 'int', nullable: true })
   maxParticipants: number | null;
+
+  @Column({ name: 'submission_limit', type: 'int', nullable: true })
+  submissionLimit: number | null;
+
+  @Column({
+    name: 'late_submission_policy',
+    type: 'varchar',
+    length: 50,
+    default: LateSubmissionPolicy.ACCEPT_UNSCORED,
+  })
+  lateSubmissionPolicy: LateSubmissionPolicy;
+
+  @Column({
+    name: 'leaderboard_visibility',
+    type: 'varchar',
+    length: 50,
+    default: LeaderboardVisibility.LIVE,
+  })
+  leaderboardVisibility: LeaderboardVisibility;
+
+  @Column({
+    name: 'scoring_strategy',
+    type: 'varchar',
+    length: 50,
+    default: ContestScoringStrategy.BEST_SUBMISSION,
+  })
+  scoringStrategy: ContestScoringStrategy;
 
   @Column({ name: 'scoring_configuration', type: 'jsonb', default: {} })
   scoringConfiguration: Record<string, unknown>;
@@ -82,6 +135,8 @@ export class ContestEntity extends BaseModel {
 
 @Entity('contest_exercises')
 @Index(['contestId', 'exerciseId'], { unique: true })
+@Check('"maximum_score" > 0')
+@Check('"scoring_weight" >= 0')
 export class ContestExerciseEntity extends BaseModel {
   @Column({ name: 'contest_id', type: 'uuid' })
   contestId: string;
@@ -101,20 +156,19 @@ export class ContestExerciseEntity extends BaseModel {
   exercise: ExerciseEntity;
 
   @Column({
-    name: 'exercise_version',
-    type: 'varchar',
-    length: 50,
+    name: 'assessment_profile_version_id',
+    type: 'uuid',
     nullable: true,
   })
-  exerciseVersion: string | null;
+  @Index()
+  assessmentProfileVersionId: string | null;
 
-  @Column({
-    name: 'assessment_profile_version',
-    type: 'varchar',
-    length: 50,
+  @ManyToOne(() => AssessmentProfileVersionEntity, {
     nullable: true,
+    onDelete: 'RESTRICT',
   })
-  assessmentProfileVersion: string | null;
+  @JoinColumn({ name: 'assessment_profile_version_id' })
+  assessmentProfileVersion: AssessmentProfileVersionEntity | null;
 
   @Column({ ...score, name: 'maximum_score', default: 100 })
   maximumScore: number;
@@ -132,6 +186,7 @@ export class ContestExerciseEntity extends BaseModel {
 @Entity('contest_participants')
 @Index(['contestId', 'learnerReference'], { unique: true })
 @Check(enumCheck('status', ContestParticipantStatus))
+@Check('"deadline_at" >= "started_at"')
 export class ContestParticipantEntity extends BaseModel {
   @Column({ name: 'contest_id', type: 'uuid' })
   contestId: string;
@@ -157,8 +212,11 @@ export class ContestParticipantEntity extends BaseModel {
   })
   registeredAt: Date;
 
-  @Column({ name: 'joined_at', type: 'timestamptz', nullable: true })
-  joinedAt: Date | null;
+  @Column({ name: 'started_at', type: 'timestamptz' })
+  startedAt: Date;
+
+  @Column({ name: 'deadline_at', type: 'timestamptz' })
+  deadlineAt: Date;
 
   @Column({ ...score, name: 'final_score', nullable: true })
   finalScore: number | null;
@@ -168,8 +226,13 @@ export class ContestParticipantEntity extends BaseModel {
 }
 
 @Entity('contest_submissions')
-@Index(['contestParticipantId', 'contestExerciseId'])
+@Index(['contestParticipantId', 'contestExerciseId', 'attemptNumber'], {
+  unique: true,
+})
 @Check(enumCheck('status', ContestSubmissionStatus))
+@Check('"attempt_number" > 0')
+@Check('"score" IS NULL OR "score" >= 0')
+@Check(`NOT "is_late" OR "status" IN ('unscored', 'rejected')`)
 export class ContestSubmissionEntity extends ImmutableModel {
   @Column({ name: 'contest_id', type: 'uuid' })
   @Index()
@@ -200,8 +263,14 @@ export class ContestSubmissionEntity extends ImmutableModel {
   @JoinColumn({ name: 'submission_id' })
   submission: SubmissionEntity;
 
+  @Column({ name: 'attempt_number', type: 'int' })
+  attemptNumber: number;
+
   @Column({ name: 'submitted_at', type: 'timestamptz', default: () => 'now()' })
   submittedAt: Date;
+
+  @Column({ name: 'is_late', default: false })
+  isLate: boolean;
 
   @Column({
     type: 'varchar',
@@ -209,10 +278,19 @@ export class ContestSubmissionEntity extends ImmutableModel {
     default: ContestSubmissionStatus.PENDING,
   })
   status: ContestSubmissionStatus;
+
+  @Column({ ...score, nullable: true })
+  score: number | null;
+
+  @Column({ name: 'scored_at', type: 'timestamptz', nullable: true })
+  scoredAt: Date | null;
 }
 
 @Entity('contest_exercise_scores')
 @Index(['contestParticipantId', 'contestExerciseId'], { unique: true })
+@Check('"score" >= 0')
+@Check('"attempts" >= 0')
+@Check('"best_submission_id" IS NULL OR "achieved_at" IS NOT NULL')
 export class ContestExerciseScoreEntity extends BaseModel {
   @Column({ name: 'contest_participant_id', type: 'uuid' })
   contestParticipantId: string;
@@ -238,10 +316,19 @@ export class ContestExerciseScoreEntity extends BaseModel {
 
   @Column({ ...score, default: 0 })
   score: number;
+
+  @Column({ name: 'achieved_at', type: 'timestamptz', nullable: true })
+  achievedAt: Date | null;
+
+  @Column({ type: 'int', default: 0 })
+  attempts: number;
 }
 
 @Entity('contest_results')
 @Index(['contestId', 'rank'])
+@Index(['contestId', 'totalScore', 'lastImprovedAt'])
+@Check('"total_score" >= 0')
+@Check('"rank" IS NULL OR "rank" > 0')
 export class ContestResultEntity extends BaseModel {
   @Column({ name: 'contest_id', type: 'uuid' })
   contestId: string;
@@ -259,6 +346,9 @@ export class ContestResultEntity extends BaseModel {
 
   @Column({ ...score, name: 'total_score', default: 0 })
   totalScore: number;
+
+  @Column({ name: 'last_improved_at', type: 'timestamptz', nullable: true })
+  lastImprovedAt: Date | null;
 
   @Column({ type: 'int', nullable: true })
   rank: number | null;

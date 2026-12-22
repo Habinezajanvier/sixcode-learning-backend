@@ -1,13 +1,13 @@
 import { DataSource } from 'typeorm';
 
-import { migratedDataSource, pendingSchemaChanges } from './support/database';
+import { latestDataSource, pendingSchemaChanges } from './support/database';
 import { migrations } from './support/migrations';
 
 describe('database schema', () => {
   let db: DataSource;
 
   beforeAll(async () => {
-    db = await migratedDataSource(migrations);
+    db = await latestDataSource();
   });
 
   afterAll(async () => {

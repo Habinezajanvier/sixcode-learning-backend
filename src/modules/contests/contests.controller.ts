@@ -15,6 +15,7 @@ import { ApiTags } from '@nestjs/swagger';
 
 import { Permission } from '@/common/constants.common';
 import { Permissions } from '@/common/decorators/permission.decorator';
+import { CurrentUser } from '@/common/decorators/user.decorator';
 import { PaginationDto } from '@/common/pagination.dto';
 import {
   CreateContestExerciseDto,
@@ -25,6 +26,7 @@ import {
   GetContestParticipantsDto,
   GetContestsDto,
 } from './dto/get-contests.dto';
+import type { AuthUser } from '@/types/auth';
 import { UpdateContestDto } from './dto/update-contest.dto';
 import { ContestsService } from './contests.service';
 
@@ -40,13 +42,21 @@ export class ContestsController {
   }
 
   @Get()
-  findAll(@Query() query: GetContestsDto) {
-    return this.contestsService.findAll(query);
+  findAll(@Query() query: GetContestsDto, @CurrentUser() user: AuthUser) {
+    return this.contestsService.findAll(query, user);
+  }
+
+  @Get('invitations/:code')
+  findByInviteCode(@Param('code') code: string) {
+    return this.contestsService.findByInviteCode(code);
   }
 
   @Get(':id')
-  findOne(@Param('id', ParseUUIDPipe) id: string) {
-    return this.contestsService.findOne(id);
+  findOne(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.contestsService.findOne(id, user);
   }
 
   @Permissions(Permission.ACADEMY)
@@ -56,6 +66,12 @@ export class ContestsController {
     @Body() dto: UpdateContestDto,
   ) {
     return this.contestsService.update(id, dto);
+  }
+
+  @Permissions(Permission.ACADEMY)
+  @Post(':id/invite-code')
+  rotateInviteCode(@Param('id', ParseUUIDPipe) id: string) {
+    return this.contestsService.rotateInviteCode(id);
   }
 
   @Permissions(Permission.ACADEMY)
@@ -107,8 +123,9 @@ export class ContestsController {
   leaderboard(
     @Param('id', ParseUUIDPipe) id: string,
     @Query() query: PaginationDto,
+    @CurrentUser() user: AuthUser,
   ) {
-    return this.contestsService.leaderboard(id, query);
+    return this.contestsService.leaderboard(id, query, user);
   }
 
   @Permissions(Permission.ACADEMY)

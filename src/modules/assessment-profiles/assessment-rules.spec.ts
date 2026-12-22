@@ -3,6 +3,7 @@ import {
   ComparisonMode,
   FeedbackVisibility,
   GradingStrategy,
+  RoundingMode,
   TestType,
 } from '@/common/constants.common';
 import {
@@ -29,6 +30,8 @@ const profile = (overrides: Partial<AssessmentProfileEntity> = {}) =>
     gradingStrategy: GradingStrategy.PARTIAL,
     passingPercentage: 60,
     weightedTestCases: false,
+    scorePrecision: 2,
+    roundingMode: RoundingMode.HALF_UP,
     stopOnFirstFailure: false,
     feedbackVisibility: FeedbackVisibility.SUMMARY,
     requiresManualReview: false,
@@ -225,7 +228,11 @@ describe('buildAssessmentSnapshot', () => {
       'b',
     ]);
     expect(snapshot.testCases[0].isHidden).toBe(true);
-    expect(snapshot.rules.assessmentType).toBe(AssessmentType.OUTPUT_MATCH);
+    expect(snapshot.rules).toMatchObject({
+      assessmentType: AssessmentType.OUTPUT_MATCH,
+      scorePrecision: 2,
+      roundingMode: RoundingMode.HALF_UP,
+    });
   });
 
   it('gives the same checksum regardless of load order', () => {

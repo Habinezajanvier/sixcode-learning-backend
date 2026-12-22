@@ -5,9 +5,9 @@ import {
   expectViolation,
   insert as insertRow,
   migratedDataSource,
-} from './support/database';
-import { migrationsBefore, migrationsThrough } from './support/migrations';
-import { seedModule } from './support/seed';
+} from '../support/database';
+import { migrationsBefore, migrationsThrough } from '../support/migrations';
+import { seedModule } from '../support/seed';
 
 describe('exercise and execution migration', () => {
   let db: DataSource;

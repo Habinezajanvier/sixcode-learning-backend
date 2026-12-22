@@ -25,6 +25,11 @@ export enum LessonContentType {
   INTERACTIVE = 'interactive',
 }
 
+export enum ExerciseVisibility {
+  PUBLIC = 'public',
+  CONTEST_ONLY = 'contest_only',
+}
+
 export enum ExerciseType {
   CODING = 'coding',
   PROJECT = 'project',
@@ -63,6 +68,18 @@ export enum GradingStrategy {
   BINARY = 'binary',
   PARTIAL = 'partial',
   MANUAL = 'manual',
+}
+
+export enum RoundingMode {
+  HALF_UP = 'half_up',
+  DOWN = 'down',
+  UP = 'up',
+}
+
+export enum ReviewStatus {
+  PENDING = 'pending',
+  COMPLETED = 'completed',
+  CANCELLED = 'cancelled',
 }
 
 export enum FeedbackVisibility {
@@ -169,6 +186,7 @@ export enum TestFailureReason {
 
 export enum ContestStatus {
   DRAFT = 'draft',
+  PUBLISHED = 'published',
   SCHEDULED = 'scheduled',
   ACTIVE = 'active',
   ENDED = 'ended',
@@ -191,7 +209,23 @@ export enum ContestParticipantStatus {
 export enum ContestSubmissionStatus {
   PENDING = 'pending',
   SCORED = 'scored',
+  UNSCORED = 'unscored',
   REJECTED = 'rejected',
+}
+
+export enum LateSubmissionPolicy {
+  ACCEPT_UNSCORED = 'accept_unscored',
+  REJECT = 'reject',
+}
+
+export enum LeaderboardVisibility {
+  LIVE = 'live',
+  AFTER_END = 'after_end',
+  HIDDEN = 'hidden',
+}
+
+export enum ContestScoringStrategy {
+  BEST_SUBMISSION = 'best_submission',
 }
 
 export enum ContestEventType {

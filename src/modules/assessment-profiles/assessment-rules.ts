@@ -117,6 +117,8 @@ export function profileRules(
     gradingStrategy: profile.gradingStrategy,
     passingPercentage: profile.passingPercentage,
     weightedTestCases: profile.weightedTestCases,
+    scorePrecision: profile.scorePrecision,
+    roundingMode: profile.roundingMode,
     stopOnFirstFailure: profile.stopOnFirstFailure,
     feedbackVisibility: profile.feedbackVisibility,
     requiresManualReview: profile.requiresManualReview,

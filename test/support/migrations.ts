@@ -5,6 +5,8 @@ import { Migration1797934124024 } from '@/database/migrations/1797934124024-migr
 import { Migration1797936401400 } from '@/database/migrations/1797936401400-migration';
 import { Migration1797938044123 } from '@/database/migrations/1797938044123-migration';
 import { Migration1797938328914 } from '@/database/migrations/1797938328914-migration';
+import { Migration1797939186916 } from '@/database/migrations/1797939186916-migration';
+import { Migration1797939842113 } from '@/database/migrations/1797939842113-migration';
 
 export type MigrationClass = new () => MigrationInterface;
 
@@ -14,6 +16,8 @@ export const migrations: MigrationClass[] = [
   Migration1797936401400,
   Migration1797938044123,
   Migration1797938328914,
+  Migration1797939186916,
+  Migration1797939842113,
 ];
 
 export function migrationsBefore(target: MigrationClass) {

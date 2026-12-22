@@ -7,6 +7,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 
 import {
+  ExerciseVisibility,
   PublicationStatus,
   SubmissionContext,
   SubmissionStatus,
@@ -82,7 +83,10 @@ export class SubmissionsService {
       'Exercise',
     );
 
-    if (exercise.status !== PublicationStatus.PUBLISHED) {
+    if (
+      exercise.status !== PublicationStatus.PUBLISHED ||
+      exercise.visibility !== ExerciseVisibility.PUBLIC
+    ) {
       throw new BadRequestException(
         'This exercise is not open for submissions',
       );

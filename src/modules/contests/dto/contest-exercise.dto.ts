@@ -4,9 +4,7 @@ import {
   IsNumber,
   IsObject,
   IsOptional,
-  IsString,
   IsUUID,
-  MaxLength,
   Min,
 } from 'class-validator';
 
@@ -15,18 +13,8 @@ export class CreateContestExerciseDto {
   exerciseId: string;
 
   @IsOptional()
-  @IsString()
-  @MaxLength(50)
-  exerciseVersion?: string;
-
-  @IsOptional()
-  @IsString()
-  @MaxLength(50)
-  assessmentProfileVersion?: string;
-
-  @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 })
-  @Min(0)
+  @Min(0.01)
   maximumScore?: number;
 
   @IsOptional()

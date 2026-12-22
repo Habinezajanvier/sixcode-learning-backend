@@ -1,17 +1,15 @@
 import { DataSource } from 'typeorm';
 
-import { Migration1797938044123 } from '@/database/migrations/1797938044123-migration';
 import { AssessmentProfilesService } from '@/modules/assessment-profiles/assessment-profiles.service';
 import {
   expectViolation,
   insert as insertRow,
-  migratedDataSource,
+  latestDataSource,
 } from './support/database';
-import { migrationsBefore, migrationsThrough } from './support/migrations';
 import { seedModule } from './support/seed';
 import { assessmentProfilesService } from './support/services';
 
-describe('assessment migration and versions', () => {
+describe('assessment versions and results', () => {
   let db: DataSource;
   let service: AssessmentProfilesService;
   const ids: Record<string, string> = {};
@@ -23,67 +21,30 @@ describe('assessment migration and versions', () => {
     db.transaction((manager) => service.currentVersion(manager, ids.profile));
 
   beforeAll(async () => {
-    db = await migratedDataSource(
-      migrationsThrough(Migration1797938044123),
-      async (legacy) => {
-        db = legacy;
-        ids.profile = await insert(
-          `INSERT INTO assessment_profiles (name, assessment_type, configuration)
-           VALUES ('Legacy', 'output_match', '{"note": "kept"}')`,
-        );
-        ids.testCase = await insert(
-          `INSERT INTO test_cases (assessment_profile_id, title, test_type, weight)
-           VALUES ($1, 'Legacy test', 'output', 2)`,
-          [ids.profile],
-        );
-      },
-      migrationsBefore(Migration1797938044123),
-    );
-
+    db = await latestDataSource();
     service = assessmentProfilesService(db);
+
+    ids.profile = await insert(
+      `INSERT INTO assessment_profiles (name, assessment_type, comparison)
+       VALUES ('Echo', 'output_match', '{"mode": "exact", "caseSensitive": true}')`,
+    );
+    ids.testCase = await insert(
+      `INSERT INTO test_cases (assessment_profile_id, title, test_type, input, expected_output, weight)
+       VALUES ($1, 'Echo', 'output', 'hi', 'hi', 2)`,
+      [ids.profile],
+    );
+    await insert(
+      `INSERT INTO test_cases (assessment_profile_id, title, test_type, expected_output, is_enabled)
+       VALUES ($1, 'Disabled', 'output', 'x', false)`,
+      [ids.profile],
+    );
   });
 
   afterAll(async () => {
     await db?.destroy();
   });
 
-  describe('migrating existing data', () => {
-    it('gives existing profiles explicit, non-normalising rules', async () => {
-      const [profile] = await db.query<Record<string, unknown>[]>(
-        `SELECT grading_strategy, passing_percentage, comparison, configuration, feedback_visibility
-         FROM assessment_profiles WHERE id = $1`,
-        [ids.profile],
-      );
-
-      expect(profile).toEqual({
-        grading_strategy: 'partial',
-        passing_percentage: '100.00',
-        comparison: { mode: 'exact', caseSensitive: true },
-        configuration: { note: 'kept' },
-        feedback_visibility: 'summary',
-      });
-    });
-
-    it('keeps existing test cases enabled', async () => {
-      const [testCase] = await db.query<Record<string, unknown>[]>(
-        `SELECT is_enabled, weight FROM test_cases WHERE id = $1`,
-        [ids.testCase],
-      );
-
-      expect(testCase).toEqual({ is_enabled: true, weight: '2.00' });
-    });
-
-    it('requires new profiles to choose a comparison', async () => {
-      await expectViolation(
-        db.query(
-          `INSERT INTO assessment_profiles (name, assessment_type) VALUES ('No comparison', 'output_match')`,
-        ),
-        '23502',
-      );
-    });
-  });
-
-  describe('assessment versions', () => {
+  describe('versions', () => {
     it('creates the first version from the enabled test cases', async () => {
       const version = await currentVersion();
 
@@ -91,6 +52,10 @@ describe('assessment migration and versions', () => {
       expect(version.snapshot.testCases.map((test) => test.id)).toEqual([
         ids.testCase,
       ]);
+      expect(version.snapshot.rules).toMatchObject({
+        scorePrecision: 2,
+        roundingMode: 'half_up',
+      });
     });
 
     it('reuses the latest version while nothing changes', async () => {
@@ -112,6 +77,18 @@ describe('assessment migration and versions', () => {
       expect(new Set(versions.map((version) => version.id)).size).toBe(1);
       expect(versions[0].version).toBe(2);
       expect(versions[0].snapshot.testCases[0].weight).toBe(3);
+    });
+
+    it('creates a new version when the rounding rule changes', async () => {
+      await db.query(
+        `UPDATE assessment_profiles SET rounding_mode = 'down' WHERE id = $1`,
+        [ids.profile],
+      );
+
+      const version = await currentVersion();
+
+      expect(version.version).toBe(3);
+      expect(version.snapshot.rules.roundingMode).toBe('down');
     });
 
     it('keeps old snapshots when test cases are deleted', async () => {
@@ -149,20 +126,20 @@ describe('assessment migration and versions', () => {
 
   describe('constraints', () => {
     beforeAll(async () => {
-      const moduleId = await seedModule(db);
       const exerciseId = await insert(
         `INSERT INTO exercises (module_id, title, difficulty) VALUES ($1, 'Exercise', 'beginner')`,
-        [moduleId],
+        [await seedModule(db)],
       );
-      ids.submission = await insert(
-        `INSERT INTO submissions (exercise_id, learner_reference, source_snapshot) VALUES ($1, 'learner', '[]')`,
+      const submissionId = await insert(
+        `INSERT INTO submissions (exercise_id, learner_reference, source_snapshot, attempt_number)
+         VALUES ($1, 'learner', '[]', 1)`,
         [exerciseId],
       );
       ids.version = (await currentVersion()).id;
       ids.result = await insert(
         `INSERT INTO assessment_results (submission_id, assessment_profile_version_id, grading_strategy, max_score)
          VALUES ($1, $2, 'partial', 10)`,
-        [ids.submission, ids.version],
+        [submissionId, ids.version],
       );
     });
 
@@ -172,6 +149,8 @@ describe('assessment migration and versions', () => {
       ['an unknown grading strategy', `grading_strategy = 'curve'`],
       ['an unknown feedback visibility', `feedback_visibility = 'all'`],
       ['a zero timeout', `timeout = 0`],
+      ['more than two decimals', `score_precision = 3`],
+      ['an unknown rounding mode', `rounding_mode = 'banker'`],
     ])('rejects a profile with %s', async (_, assignment) => {
       await expectViolation(
         db.query(`UPDATE assessment_profiles SET ${assignment} WHERE id = $1`, [
@@ -222,26 +201,6 @@ describe('assessment migration and versions', () => {
         ]),
         '23503',
       );
-    });
-  });
-
-  describe('reverting', () => {
-    it('refuses to revert while assessment results exist', async () => {
-      await expect(db.undoLastMigration()).rejects.toThrow(
-        'This migration reshapes "test_case_results" and needs it to be empty',
-      );
-    });
-
-    it('reverts once the results are gone', async () => {
-      await db.query(`DELETE FROM assessment_results`);
-      await db.query(`DELETE FROM assessment_profile_versions`);
-
-      await db.undoLastMigration();
-
-      const columns = await db.query<{ column_name: string }[]>(
-        `SELECT column_name FROM information_schema.columns WHERE table_name = 'assessment_profiles' AND column_name = 'comparison'`,
-      );
-      expect(columns).toEqual([]);
     });
   });
 });

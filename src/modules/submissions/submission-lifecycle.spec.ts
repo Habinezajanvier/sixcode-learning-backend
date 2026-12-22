@@ -47,9 +47,9 @@ describe('submission lifecycle', () => {
     expect(canTransition(FAILED, QUEUED)).toBe(true);
   });
 
-  it('lets graded submissions be assessed again', () => {
-    expect(canTransition(ACCEPTED, ASSESSING)).toBe(true);
-    expect(canTransition(REJECTED, ASSESSING)).toBe(true);
+  it('never re-grades a graded submission', () => {
+    expect(SUBMISSION_TRANSITIONS[ACCEPTED]).toEqual([]);
+    expect(SUBMISSION_TRANSITIONS[REJECTED]).toEqual([]);
   });
 
   it.each([

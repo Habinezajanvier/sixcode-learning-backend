@@ -11,7 +11,13 @@ import {
   Min,
 } from 'class-validator';
 
-import { ContestStatus, ContestVisibility } from '@/common/constants.common';
+import {
+  ContestScoringStrategy,
+  ContestStatus,
+  ContestVisibility,
+  LateSubmissionPolicy,
+  LeaderboardVisibility,
+} from '@/common/constants.common';
 
 export class CreateContestDto {
   @IsString()
@@ -46,6 +52,11 @@ export class CreateContestDto {
   registrationEndAt?: Date | null;
 
   @IsOptional()
+  @IsInt()
+  @Min(1)
+  durationMinutes?: number | null;
+
+  @IsOptional()
   @IsEnum(ContestStatus)
   status?: ContestStatus;
 
@@ -57,6 +68,23 @@ export class CreateContestDto {
   @IsInt()
   @Min(1)
   maxParticipants?: number | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  submissionLimit?: number | null;
+
+  @IsOptional()
+  @IsEnum(LateSubmissionPolicy)
+  lateSubmissionPolicy?: LateSubmissionPolicy;
+
+  @IsOptional()
+  @IsEnum(LeaderboardVisibility)
+  leaderboardVisibility?: LeaderboardVisibility;
+
+  @IsOptional()
+  @IsEnum(ContestScoringStrategy)
+  scoringStrategy?: ContestScoringStrategy;
 
   @IsOptional()
   @IsObject()
