@@ -13,12 +13,15 @@ import {
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 
+import { Permission } from '@/common/constants.common';
+import { Permissions } from '@/common/decorators/permission.decorator';
 import { CreateExecutionProfileDto } from './dto/create-execution-profile.dto';
 import { GetExecutionProfilesDto } from './dto/get-execution-profiles.dto';
 import { UpdateExecutionProfileDto } from './dto/update-execution-profile.dto';
 import { ExecutionProfilesService } from './execution-profiles.service';
 
 @ApiTags('Execution profiles')
+@Permissions(Permission.ACADEMY)
 @Controller('execution-profiles')
 export class ExecutionProfilesController {
   constructor(

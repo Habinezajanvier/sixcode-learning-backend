@@ -1,11 +1,14 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
-import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { HttpExceptionFilter } from './common/http-exception.filter';
 import { ResponseInterceptor } from './common/response.interceptor';
 import dbConnection, { DbConnection } from './database';
+import { AuthGuard } from './guards/auth.guard';
+import { PermissionsGuard } from './guards/permissions.guard';
+import { AuthModule } from './modules/auth/auth.module';
 import { AssessmentProfilesModule } from './modules/assessment-profiles/assessment-profiles.module';
 import { ContestsModule } from './modules/contests/contests.module';
 import { CourseModulesModule } from './modules/course-modules/course-modules.module';
@@ -29,6 +32,7 @@ import { SubmissionsModule } from './modules/submissions/submissions.module';
       },
     }),
     HealthModule,
+    AuthModule,
     LearningPathsModule,
     CoursesModule,
     CourseModulesModule,
@@ -41,6 +45,8 @@ import { SubmissionsModule } from './modules/submissions/submissions.module';
     ContestsModule,
   ],
   providers: [
+    { provide: APP_GUARD, useClass: AuthGuard },
+    { provide: APP_GUARD, useClass: PermissionsGuard },
     { provide: APP_INTERCEPTOR, useClass: ResponseInterceptor },
     { provide: APP_FILTER, useClass: HttpExceptionFilter },
   ],

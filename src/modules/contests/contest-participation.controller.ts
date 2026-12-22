@@ -12,16 +12,12 @@ import {
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 
-import {
-  ApiLearnerHeader,
-  Learner,
-} from '@/common/decorators/learner.decorator';
+import { CurrentUser } from '@/common/decorators/user.decorator';
 import { PaginationDto } from '@/common/pagination.dto';
 import { ContestParticipationService } from './contest-participation.service';
 import { CreateContestSubmissionDto } from './dto/create-contest-submission.dto';
 
 @ApiTags('Contest participation')
-@ApiLearnerHeader()
 @Controller('contests/:id')
 export class ContestParticipationController {
   constructor(
@@ -29,19 +25,25 @@ export class ContestParticipationController {
   ) {}
 
   @Post('registration')
-  register(@Learner() learner: string, @Param('id', ParseUUIDPipe) id: string) {
+  register(
+    @CurrentUser('id') learner: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
     return this.participationService.register(learner, id);
   }
 
   @Delete('registration')
   @HttpCode(HttpStatus.NO_CONTENT)
-  withdraw(@Learner() learner: string, @Param('id', ParseUUIDPipe) id: string) {
+  withdraw(
+    @CurrentUser('id') learner: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
     return this.participationService.withdraw(learner, id);
   }
 
   @Post('submissions')
   submit(
-    @Learner() learner: string,
+    @CurrentUser('id') learner: string,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: CreateContestSubmissionDto,
   ) {
@@ -50,7 +52,7 @@ export class ContestParticipationController {
 
   @Get('submissions')
   findSubmissions(
-    @Learner() learner: string,
+    @CurrentUser('id') learner: string,
     @Param('id', ParseUUIDPipe) id: string,
     @Query() query: PaginationDto,
   ) {
