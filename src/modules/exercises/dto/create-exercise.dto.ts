@@ -19,6 +19,7 @@ import {
   ExerciseType,
   PublicationStatus,
 } from '@/common/constants.common';
+import { AssessmentOverridesDto } from '../../assessment-profiles/dto/assessment-overrides.dto';
 
 export class ExerciseSampleDto {
   @IsString()
@@ -81,6 +82,11 @@ export class CreateExerciseDto {
   @IsOptional()
   @IsUUID()
   assessmentProfileId?: string | null;
+
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AssessmentOverridesDto)
+  assessmentOverrides?: AssessmentOverridesDto;
 
   @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 })

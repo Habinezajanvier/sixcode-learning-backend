@@ -6,6 +6,7 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 
+import { AssessmentProfileEntity } from '@/database/models/assessment.models';
 import {
   ExerciseEntity,
   ExerciseFileEntity,
@@ -14,6 +15,11 @@ import {
 import { LessonEntity } from '@/database/models/lessons.models';
 import { paginate } from '@/helpers/pagination.helper';
 import { findOneOrFail } from '@/helpers/repository.helper';
+import {
+  assessmentRulesErrors,
+  profileRules,
+  resolveAssessmentRules,
+} from '../assessment-profiles/assessment-rules';
 import { CreateExerciseDto } from './dto/create-exercise.dto';
 import {
   CreateExerciseFileDto,
@@ -40,12 +46,16 @@ export class ExercisesService {
 
     @InjectRepository(LessonEntity)
     private readonly lessonRepo: Repository<LessonEntity>,
+
+    @InjectRepository(AssessmentProfileEntity)
+    private readonly assessmentProfileRepo: Repository<AssessmentProfileEntity>,
   ) {}
 
   async create(dto: CreateExerciseDto) {
     const exercise = this.exerciseRepo.create(dto);
 
     await this.assertLessonInModule(exercise);
+    await this.assertAssessmentOverrides(exercise);
 
     return this.exerciseRepo.save(exercise);
   }
@@ -114,7 +124,12 @@ export class ExercisesService {
   async update(id: string, dto: UpdateExerciseDto) {
     const exercise = this.exerciseRepo.merge(await this.findById(id), dto);
 
+    if (dto.assessmentOverrides) {
+      exercise.assessmentOverrides = dto.assessmentOverrides;
+    }
+
     await this.assertLessonInModule(exercise);
+    await this.assertAssessmentOverrides(exercise);
 
     return this.exerciseRepo.save(exercise);
   }
@@ -277,6 +292,30 @@ export class ExercisesService {
         'The language must belong to the same exercise as the file',
       );
     }
+  }
+
+  private async assertAssessmentOverrides(exercise: ExerciseEntity) {
+    const overrides = exercise.assessmentOverrides ?? {};
+
+    if (!exercise.assessmentProfileId) {
+      if (Object.keys(overrides).length) {
+        throw new BadRequestException(
+          'assessmentOverrides need an assessment profile',
+        );
+      }
+      return;
+    }
+
+    const profile = await findOneOrFail(
+      this.assessmentProfileRepo,
+      { where: { id: exercise.assessmentProfileId } },
+      'Assessment profile',
+    );
+    const errors = assessmentRulesErrors(
+      resolveAssessmentRules(profileRules(profile), overrides),
+    );
+
+    if (errors.length) throw new BadRequestException(errors);
   }
 
   private async assertLessonInModule(exercise: ExerciseEntity) {

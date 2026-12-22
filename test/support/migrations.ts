@@ -1,0 +1,25 @@
+import { MigrationInterface } from 'typeorm';
+
+import { Migration1797917328772 } from '@/database/migrations/1797917328772-migration';
+import { Migration1797934124024 } from '@/database/migrations/1797934124024-migration';
+import { Migration1797936401400 } from '@/database/migrations/1797936401400-migration';
+import { Migration1797938044123 } from '@/database/migrations/1797938044123-migration';
+import { Migration1797938328914 } from '@/database/migrations/1797938328914-migration';
+
+export type MigrationClass = new () => MigrationInterface;
+
+export const migrations: MigrationClass[] = [
+  Migration1797917328772,
+  Migration1797934124024,
+  Migration1797936401400,
+  Migration1797938044123,
+  Migration1797938328914,
+];
+
+export function migrationsBefore(target: MigrationClass) {
+  return migrations.slice(0, migrations.indexOf(target));
+}
+
+export function migrationsThrough(target: MigrationClass) {
+  return migrations.slice(0, migrations.indexOf(target) + 1);
+}

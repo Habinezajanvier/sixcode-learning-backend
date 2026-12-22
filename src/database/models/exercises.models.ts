@@ -15,6 +15,7 @@ import {
 } from '../../common/constants.common';
 import { decimalTransformer } from '../../utils/column-transformers';
 import { enumCheck } from '../../utils/enum';
+import type { AssessmentOverrides } from './assessment.models';
 import { AssessmentProfileEntity } from './assessment.models';
 import { BaseModel } from './base.models';
 import { ExecutionProfileEntity } from './execution.models';
@@ -92,6 +93,9 @@ export class ExerciseEntity extends BaseModel {
   })
   @JoinColumn({ name: 'assessment_profile_id' })
   assessmentProfile: AssessmentProfileEntity | null;
+
+  @Column({ name: 'assessment_overrides', type: 'jsonb', default: {} })
+  assessmentOverrides: AssessmentOverrides;
 
   @Column({
     name: 'max_score',

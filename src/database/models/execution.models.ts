@@ -2,16 +2,19 @@ import {
   Check,
   Column,
   Entity,
+  Generated,
   Index,
   JoinColumn,
   ManyToOne,
-  OneToOne,
+  OneToMany,
 } from 'typeorm';
 
 import {
+  ExecutionFailureReason,
   ExecutionJobStatus,
   ExecutionMode,
   ExecutionProvider,
+  ExecutionRunStatus,
   NetworkAccess,
   RuntimeType,
 } from '../../common/constants.common';
@@ -26,6 +29,30 @@ export interface ExecutionSandbox {
   writablePaths?: string[];
   maxProcesses?: number;
   maxFileSize?: number;
+}
+
+export interface ExecutionSettings {
+  executionProfileId: string;
+  provider: ExecutionProvider;
+  runtimeType: RuntimeType;
+  language: string;
+  languageVersion: string | null;
+  providerLanguageKey: string | null;
+  executionMode: ExecutionMode;
+  entryPoint: string | null;
+  compileCommand: string | null;
+  runCommand: string | null;
+  timeLimit: number;
+  timeout: number;
+  memoryLimit: number;
+  cpuLimit: number;
+  maxOutputSize: number;
+  maxSourceSize: number;
+  environment: Record<string, string>;
+  networkAccess: NetworkAccess;
+  sandbox: ExecutionSandbox;
+  maxRetries: number;
+  configuration: Record<string, unknown>;
 }
 
 @Entity('execution_profiles')
@@ -140,8 +167,15 @@ export class ExecutionProfileEntity extends BaseModel {
 }
 
 @Entity('execution_jobs')
+@Index(['status', 'leaseExpiresAt'])
+@Index(['submissionId'], {
+  unique: true,
+  where: `"status" IN ('queued', 'running')`,
+})
 @Check(enumCheck('status', ExecutionJobStatus))
-export class ExecutionJobEntity extends ImmutableModel {
+@Check(enumCheck('failure_reason', ExecutionFailureReason))
+@Check('"attempt" >= 0')
+export class ExecutionJobEntity extends BaseModel {
   @Column({ name: 'submission_id', type: 'uuid' })
   @Index()
   submissionId: string;
@@ -161,8 +195,21 @@ export class ExecutionJobEntity extends ImmutableModel {
   executionProfile: ExecutionProfileEntity;
 
   @Column({ type: 'varchar', length: 50, default: ExecutionJobStatus.QUEUED })
-  @Index()
   status: ExecutionJobStatus;
+
+  @Column({ type: 'int', default: 0 })
+  attempt: number;
+
+  @Column({ name: 'idempotency_key', length: 255, unique: true })
+  idempotencyKey: string;
+
+  @Column({ name: 'correlation_id', type: 'uuid' })
+  @Generated('uuid')
+  @Index()
+  correlationId: string;
+
+  @Column({ name: 'lease_expires_at', type: 'timestamptz', nullable: true })
+  leaseExpiresAt: Date | null;
 
   @Column({ name: 'started_at', type: 'timestamptz', nullable: true })
   startedAt: Date | null;
@@ -170,29 +217,42 @@ export class ExecutionJobEntity extends ImmutableModel {
   @Column({ name: 'completed_at', type: 'timestamptz', nullable: true })
   completedAt: Date | null;
 
-  @Column({ type: 'int', nullable: true, comment: 'milliseconds' })
-  duration: number | null;
+  @Column({
+    name: 'failure_reason',
+    type: 'varchar',
+    length: 50,
+    nullable: true,
+  })
+  failureReason: ExecutionFailureReason | null;
 
-  @Column({ name: 'exit_code', type: 'int', nullable: true })
-  exitCode: number | null;
+  @Column({ name: 'error_message', type: 'text', nullable: true })
+  errorMessage: string | null;
 
-  @Column({ name: 'idempotency_key', length: 255, unique: true })
-  idempotencyKey: string;
-
-  @OneToOne(() => ExecutionResultEntity, (result) => result.executionJob)
-  result: ExecutionResultEntity | null;
+  @OneToMany(() => ExecutionRunEntity, (run) => run.executionJob)
+  runs: ExecutionRunEntity[];
 }
 
-@Entity('execution_results')
-export class ExecutionResultEntity extends ImmutableModel {
-  @Column({ name: 'execution_job_id', type: 'uuid', unique: true })
+@Entity('execution_runs')
+@Index(['executionJobId', 'position'], { unique: true })
+@Check(enumCheck('status', ExecutionRunStatus))
+export class ExecutionRunEntity extends ImmutableModel {
+  @Column({ name: 'execution_job_id', type: 'uuid' })
   executionJobId: string;
 
-  @OneToOne(() => ExecutionJobEntity, (job) => job.result, {
+  @ManyToOne(() => ExecutionJobEntity, (job) => job.runs, {
     onDelete: 'CASCADE',
   })
   @JoinColumn({ name: 'execution_job_id' })
   executionJob: ExecutionJobEntity;
+
+  @Column({ name: 'test_case_id', type: 'uuid', nullable: true })
+  testCaseId: string | null;
+
+  @Column({ type: 'int' })
+  position: number;
+
+  @Column({ type: 'varchar', length: 50 })
+  status: ExecutionRunStatus;
 
   @Column({ type: 'text', nullable: true })
   stdout: string | null;
@@ -200,9 +260,26 @@ export class ExecutionResultEntity extends ImmutableModel {
   @Column({ type: 'text', nullable: true })
   stderr: string | null;
 
+  @Column({ name: 'compile_output', type: 'text', nullable: true })
+  compileOutput: string | null;
+
+  @Column({ name: 'exit_code', type: 'int', nullable: true })
+  exitCode: number | null;
+
+  @Column({ name: 'time_ms', type: 'int', nullable: true })
+  timeMs: number | null;
+
+  @Column({ name: 'memory_kb', type: 'int', nullable: true })
+  memoryKb: number | null;
+
+  @Column({
+    name: 'provider_reference',
+    type: 'varchar',
+    length: 255,
+    nullable: true,
+  })
+  providerReference: string | null;
+
   @Column({ name: 'error_details', type: 'jsonb', nullable: true })
   errorDetails: Record<string, unknown> | null;
-
-  @Column({ name: 'resource_usage', type: 'jsonb', nullable: true })
-  resourceUsage: Record<string, unknown> | null;
 }

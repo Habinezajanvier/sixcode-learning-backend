@@ -55,7 +55,7 @@ src/
 | `lessons` | `/lessons` | Lesson content |
 | `exercises` | `/exercises`, `/exercises/:id/languages`, `/exercises/:id/files` | Exercises, the languages they can be solved in, and their starter files |
 | `execution-profiles` | `/execution-profiles` | Language, provider, limits, sandbox and environment for running code |
-| `assessment-profiles` | `/assessment-profiles`, `/:id/test-cases` | How a submission is graded, and its test cases |
+| `assessment-profiles` | `/assessment-profiles`, `/:id/test-cases`, `/:id/versions` | How a submission is graded, its test cases, and the immutable versions submissions are graded against |
 | `submissions` | `/submissions` | Learner code submissions |
 | `progress` | `/progress/...` | Enrollments, lesson and exercise progress, completion summaries |
 | `contests` | `/contests/...` | Contest management, registration, contest submissions, leaderboard, events |
@@ -100,6 +100,10 @@ The schema follows the initial ERD, with these changes:
 - Course, module and path percentages are calculated when requested, from published content only, so they never go out of date. An enrollment is marked completed when its path reaches 100%.
 - **Exercise languages.** An exercise can be solved in several languages, each backed by an execution profile, with exactly one default. Starter files are either shared by every language or belong to one language; a language file overrides a shared file with the same path.
 - **Execution settings.** An execution profile describes how code runs (provider, language and version, commands, limits, environment, network and sandbox rules). An exercise may tighten or relax the time and memory limits; `resolveExecutionSettings` merges the two.
+- **Assessment profiles** hold the grading rules (strategy, passing percentage, weighting, comparison, feedback visibility, manual review) and their test cases. An exercise can override some rules in `assessment_overrides`; its `max_score` is the maximum for every strategy.
+- **Assessment versions.** `assessment_profile_versions` stores an immutable snapshot of a profile and its enabled test cases. A new version is created only when the content changes (compared by checksum). Submissions and assessment results reference the version they were graded against, so editing or deleting test cases never changes past results.
+- **Submissions** keep the source, the language profile, and the execution and assessment settings resolved when they were made. Attempt numbers are unique per learner and exercise. The status follows a fixed lifecycle (`pending → queued → running → executed → assessing → accepted / rejected / awaiting_review`, plus `failed` and `cancelled`), changed only through `SubmissionsService.transition`, which applies each change at most once.
+- **Execution tracking.** An `execution_jobs` row is one attempt at running a submission; at most one job per submission is queued or running. `execution_runs` stores one normalised result per test case.
 - `json` columns are `jsonb`.
 - `contest_exercise_scores` also has `created_at`.
 - Delete rules:
@@ -107,7 +111,7 @@ The schema follows the initial ERD, with these changes:
   - An exercise that has submissions, or that is used in a contest, cannot be deleted, so learner history is kept.
   - An execution or assessment profile that an exercise uses cannot be deleted.
 
-Not built yet: the execution worker, which would consume `execution_jobs` and write `execution_results`; assessment grading, which would write `assessment_results` and mark exercises as passed; and contest scoring and finalisation.
+Not built yet: the execution worker, which will consume `execution_jobs` and produce `execution_runs`; assessment grading, which will write `assessment_results` and mark exercises as passed; and contest scoring and finalisation.
 
 ## Scripts
 
@@ -117,7 +121,7 @@ Not built yet: the execution worker, which would consume `execution_jobs` and wr
 | `yarn build` / `yarn start:prod` | Compile to `dist/` and run it |
 | `yarn lint` / `yarn format` | ESLint (with fixes) / Prettier |
 | `yarn test` | Unit tests |
-| `yarn test:integration` | Integration tests against the `DB_*_TEST` database (its schema is dropped and rebuilt) |
+| `yarn test:integration` | Integration tests against the `DB_*_TEST` database (its schema is dropped and rebuilt); needs Node 24.9 or newer |
 | `yarn db:create` | Create the configured database if it does not exist |
 | `yarn migration:generate` | Generate a migration from entity changes |
 | `yarn migration:run` / `yarn migration:revert` | Apply or roll back migrations (`:prod` variants run from `dist/`) |

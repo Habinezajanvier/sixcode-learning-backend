@@ -12,6 +12,7 @@ import {
   ContestEventType,
   ContestParticipantStatus,
   ContestStatus,
+  SubmissionContext,
 } from '@/common/constants.common';
 import { PaginationDto } from '@/common/pagination.dto';
 import {
@@ -154,6 +155,10 @@ export class ContestParticipationService {
         learnerReference,
         contestExercise.exerciseId,
         dto.sourceSnapshot,
+        {
+          context: SubmissionContext.CONTEST,
+          exerciseLanguageId: dto.exerciseLanguageId,
+        },
       );
 
       const contestSubmission = await manager.save(

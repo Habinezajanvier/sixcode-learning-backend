@@ -1,42 +1,13 @@
-import {
-  ExecutionMode,
-  ExecutionProvider,
-  NetworkAccess,
-  RuntimeType,
-} from '@/common/constants.common';
+import { ExecutionProvider, RuntimeType } from '@/common/constants.common';
 import {
   ExecutionProfileEntity,
-  ExecutionSandbox,
+  ExecutionSettings,
 } from '@/database/models/execution.models';
 import { ExerciseEntity } from '@/database/models/exercises.models';
 
 const ENVIRONMENT_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const MAX_ENVIRONMENT_ENTRIES = 50;
 const MAX_ENVIRONMENT_VALUE_LENGTH = 4096;
-
-export interface ExecutionSettings {
-  executionProfileId: string;
-  provider: ExecutionProvider;
-  runtimeType: RuntimeType;
-  language: string;
-  languageVersion: string | null;
-  providerLanguageKey: string | null;
-  executionMode: ExecutionMode;
-  entryPoint: string | null;
-  compileCommand: string | null;
-  runCommand: string | null;
-  timeLimit: number;
-  timeout: number;
-  memoryLimit: number;
-  cpuLimit: number;
-  maxOutputSize: number;
-  maxSourceSize: number;
-  environment: Record<string, string>;
-  networkAccess: NetworkAccess;
-  sandbox: ExecutionSandbox;
-  maxRetries: number;
-  configuration: Record<string, unknown>;
-}
 
 export type ExecutionLimitOverrides = Pick<
   ExerciseEntity,

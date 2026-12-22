@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseIntPipe,
   ParseUUIDPipe,
   Patch,
   Post,
@@ -15,6 +16,7 @@ import { ApiTags } from '@nestjs/swagger';
 
 import { Permission } from '@/common/constants.common';
 import { Permissions } from '@/common/decorators/permission.decorator';
+import { PaginationDto } from '@/common/pagination.dto';
 import { AssessmentProfilesService } from './assessment-profiles.service';
 import { CreateAssessmentProfileDto } from './dto/create-assessment-profile.dto';
 import { GetAssessmentProfilesDto } from './dto/get-assessment-profiles.dto';
@@ -56,6 +58,22 @@ export class AssessmentProfilesController {
   @HttpCode(HttpStatus.NO_CONTENT)
   remove(@Param('id', ParseUUIDPipe) id: string) {
     return this.assessmentProfilesService.remove(id);
+  }
+
+  @Get(':id/versions')
+  findVersions(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: PaginationDto,
+  ) {
+    return this.assessmentProfilesService.findVersions(id, query);
+  }
+
+  @Get(':id/versions/:version')
+  findVersion(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('version', ParseIntPipe) version: number,
+  ) {
+    return this.assessmentProfilesService.findVersion(id, version);
   }
 
   @Post(':id/test-cases')

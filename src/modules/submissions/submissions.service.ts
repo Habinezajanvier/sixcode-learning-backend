@@ -1,18 +1,65 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 
-import { PublicationStatus } from '@/common/constants.common';
-import { ExerciseEntity } from '@/database/models/exercises.models';
+import {
+  PublicationStatus,
+  SubmissionContext,
+  SubmissionStatus,
+} from '@/common/constants.common';
+import {
+  ExerciseEntity,
+  ExerciseLanguageEntity,
+} from '@/database/models/exercises.models';
 import {
   SourceFile,
   SubmissionEntity,
 } from '@/database/models/submissions.models';
 import { paginate } from '@/helpers/pagination.helper';
 import { findOneOrFail } from '@/helpers/repository.helper';
+import { resolveAssessmentSettings } from '../assessment-profiles/assessment-rules';
+import { AssessmentProfilesService } from '../assessment-profiles/assessment-profiles.service';
+import { resolveExecutionSettings } from '../execution-profiles/execution-settings';
 import { ProgressService } from '../progress/progress.service';
 import { CreateSubmissionDto } from './dto/create-submission.dto';
 import { GetSubmissionsDto } from './dto/get-submissions.dto';
+import { COMPLETED_STATUSES, statusesLeadingTo } from './submission-lifecycle';
+
+const LEARNER_FIELDS = [
+  'submission.id',
+  'submission.exerciseId',
+  'submission.context',
+  'submission.attemptNumber',
+  'submission.status',
+  'submission.score',
+  'submission.maxScore',
+  'submission.passed',
+  'submission.submittedAt',
+  'submission.completedAt',
+  'submission.createdAt',
+  'submission.updatedAt',
+];
+
+export interface SubmitOptions {
+  context: SubmissionContext;
+  exerciseLanguageId?: string;
+}
+
+export type SubmissionOutcome = Partial<
+  Pick<
+    SubmissionEntity,
+    | 'score'
+    | 'maxScore'
+    | 'passed'
+    | 'feedback'
+    | 'failureReason'
+    | 'currentAssessmentResultId'
+  >
+>;
 
 @Injectable()
 export class SubmissionsService {
@@ -24,6 +71,8 @@ export class SubmissionsService {
     private readonly exerciseRepo: Repository<ExerciseEntity>,
 
     private readonly progressService: ProgressService,
+
+    private readonly assessmentProfilesService: AssessmentProfilesService,
   ) {}
 
   async create(learnerReference: string, dto: CreateSubmissionDto) {
@@ -39,9 +88,21 @@ export class SubmissionsService {
       );
     }
 
-    return this.submissionRepo.manager.transaction((manager) =>
-      this.submit(manager, learnerReference, exercise.id, dto.sourceSnapshot),
+    const submission = await this.submissionRepo.manager.transaction(
+      (manager) =>
+        this.submit(
+          manager,
+          learnerReference,
+          exercise.id,
+          dto.sourceSnapshot,
+          {
+            context: SubmissionContext.PRACTICE,
+            exerciseLanguageId: dto.exerciseLanguageId,
+          },
+        ),
     );
+
+    return this.findOne(learnerReference, submission.id);
   }
 
   async submit(
@@ -49,35 +110,81 @@ export class SubmissionsService {
     learnerReference: string,
     exerciseId: string,
     sourceSnapshot: SourceFile[],
+    options: SubmitOptions,
   ) {
-    const submission = await manager.save(
-      manager.create(SubmissionEntity, {
-        learnerReference,
-        exerciseId,
-        sourceSnapshot,
-      }),
-    );
+    const exercise = await manager.findOneBy(ExerciseEntity, {
+      id: exerciseId,
+    });
 
-    await this.progressService.recordExerciseAttempt(
+    if (!exercise) throw new NotFoundException('Exercise not found');
+
+    const language = await this.findLanguage(
+      manager,
+      exerciseId,
+      options.exerciseLanguageId,
+    );
+    const assessmentVersion = exercise.assessmentProfileId
+      ? await this.assessmentProfilesService.currentVersion(
+          manager,
+          exercise.assessmentProfileId,
+        )
+      : null;
+    const attemptNumber = await this.progressService.recordExerciseAttempt(
       manager,
       learnerReference,
       exerciseId,
     );
 
-    return submission;
+    return manager.save(
+      manager.create(SubmissionEntity, {
+        learnerReference,
+        exerciseId,
+        context: options.context,
+        attemptNumber,
+        sourceSnapshot,
+        executionProfileId: language.executionProfileId,
+        executionSettings: resolveExecutionSettings(
+          language.executionProfile,
+          exercise,
+        ),
+        assessmentProfileVersionId: assessmentVersion?.id ?? null,
+        assessmentSettings: assessmentVersion
+          ? resolveAssessmentSettings(
+              assessmentVersion.snapshot.rules,
+              exercise.assessmentOverrides,
+              exercise.maxScore,
+            )
+          : null,
+        maxScore: exercise.maxScore,
+      }),
+    );
+  }
+
+  async transition(
+    manager: EntityManager,
+    id: string,
+    status: SubmissionStatus,
+    outcome: SubmissionOutcome = {},
+  ) {
+    const result = await manager
+      .createQueryBuilder()
+      .update(SubmissionEntity)
+      .set({
+        ...outcome,
+        status,
+        completedAt: COMPLETED_STATUSES.includes(status) ? () => 'now()' : null,
+      })
+      .where('id = :id', { id })
+      .andWhere('status IN (:...from)', { from: statusesLeadingTo(status) })
+      .execute();
+
+    return result.affected === 1;
   }
 
   findAll(learnerReference: string, query: GetSubmissionsDto) {
     const qb = this.submissionRepo
       .createQueryBuilder('submission')
-      .select([
-        'submission.id',
-        'submission.exerciseId',
-        'submission.status',
-        'submission.submittedAt',
-        'submission.createdAt',
-        'submission.updatedAt',
-      ])
+      .select(LEARNER_FIELDS)
       .where('submission.learnerReference = :learnerReference', {
         learnerReference,
       });
@@ -90,25 +197,54 @@ export class SubmissionsService {
     if (query.status) {
       qb.andWhere('submission.status = :status', { status: query.status });
     }
+    if (query.context) {
+      qb.andWhere('submission.context = :context', { context: query.context });
+    }
 
     return paginate(qb, query, 'submittedAt');
   }
 
-  findOne(learnerReference: string, id: string) {
-    return findOneOrFail(
-      this.submissionRepo,
-      {
-        where: { id, learnerReference },
-        relations: {
-          executionJobs: { result: true },
-          assessmentResults: true,
-        },
-        order: {
-          executionJobs: { createdAt: 'DESC' },
-          assessmentResults: { createdAt: 'DESC' },
-        },
-      },
-      'Submission',
-    );
+  async findOne(learnerReference: string, id: string) {
+    const submission = await this.submissionRepo
+      .createQueryBuilder('submission')
+      .select([
+        ...LEARNER_FIELDS,
+        'submission.sourceSnapshot',
+        'submission.feedback',
+      ])
+      .leftJoin('submission.executionProfile', 'profile')
+      .addSelect(['profile.id', 'profile.language', 'profile.languageVersion'])
+      .where('submission.id = :id', { id })
+      .andWhere('submission.learnerReference = :learnerReference', {
+        learnerReference,
+      })
+      .getOne();
+
+    if (!submission) throw new NotFoundException('Submission not found');
+
+    return submission;
+  }
+
+  private async findLanguage(
+    manager: EntityManager,
+    exerciseId: string,
+    exerciseLanguageId?: string,
+  ) {
+    const language = await manager.findOne(ExerciseLanguageEntity, {
+      where: exerciseLanguageId
+        ? { id: exerciseLanguageId, exerciseId }
+        : { exerciseId, isDefault: true },
+      relations: { executionProfile: true },
+    });
+
+    if (!language) {
+      throw new BadRequestException(
+        exerciseLanguageId
+          ? 'This language is not available for the exercise'
+          : 'This exercise has no language to run submissions in',
+      );
+    }
+
+    return language;
   }
 }

@@ -1,13 +1,26 @@
-import { Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 
+import { PaginationDto } from '@/common/pagination.dto';
 import {
   AssessmentProfileEntity,
+  AssessmentProfileVersionEntity,
   TestCaseEntity,
 } from '@/database/models/assessment.models';
 import { paginate } from '@/helpers/pagination.helper';
 import { findOneOrFail } from '@/helpers/repository.helper';
+import {
+  assessmentRulesErrors,
+  buildAssessmentSnapshot,
+  profileRules,
+  snapshotChecksum,
+  testCaseErrors,
+} from './assessment-rules';
 import { CreateAssessmentProfileDto } from './dto/create-assessment-profile.dto';
 import { GetAssessmentProfilesDto } from './dto/get-assessment-profiles.dto';
 import { CreateTestCaseDto, UpdateTestCaseDto } from './dto/test-case.dto';
@@ -21,10 +34,17 @@ export class AssessmentProfilesService {
 
     @InjectRepository(TestCaseEntity)
     private readonly testCaseRepo: Repository<TestCaseEntity>,
+
+    @InjectRepository(AssessmentProfileVersionEntity)
+    private readonly versionRepo: Repository<AssessmentProfileVersionEntity>,
   ) {}
 
   create(dto: CreateAssessmentProfileDto) {
-    return this.profileRepo.save(this.profileRepo.create(dto));
+    const profile = this.profileRepo.create(dto);
+
+    this.assertValid(assessmentRulesErrors(profileRules(profile)));
+
+    return this.profileRepo.save(profile);
   }
 
   findAll(query: GetAssessmentProfilesDto) {
@@ -33,6 +53,11 @@ export class AssessmentProfilesService {
     if (query.assessmentType) {
       qb.andWhere('profile.assessmentType = :assessmentType', {
         assessmentType: query.assessmentType,
+      });
+    }
+    if (query.gradingStrategy) {
+      qb.andWhere('profile.gradingStrategy = :gradingStrategy', {
+        gradingStrategy: query.gradingStrategy,
       });
     }
     if (query.search) {
@@ -57,9 +82,21 @@ export class AssessmentProfilesService {
   }
 
   async update(id: string, dto: UpdateAssessmentProfileDto) {
-    const profile = await this.findById(id);
+    const profile = this.profileRepo.merge(await this.findById(id), dto);
+    const testCases = await this.testCaseRepo.findBy({
+      assessmentProfileId: id,
+    });
 
-    return this.profileRepo.save(this.profileRepo.merge(profile, dto));
+    this.assertValid([
+      ...assessmentRulesErrors(profileRules(profile)),
+      ...testCases.flatMap((testCase) =>
+        testCaseErrors(testCase, profile.assessmentType).map(
+          (error) => `Test case "${testCase.title}": ${error}`,
+        ),
+      ),
+    ]);
+
+    return this.profileRepo.save(profile);
   }
 
   async remove(id: string) {
@@ -69,11 +106,12 @@ export class AssessmentProfilesService {
   }
 
   async addTestCase(assessmentProfileId: string, dto: CreateTestCaseDto) {
-    await this.findById(assessmentProfileId);
+    const profile = await this.findById(assessmentProfileId);
+    const testCase = this.testCaseRepo.create({ ...dto, assessmentProfileId });
 
-    return this.testCaseRepo.save(
-      this.testCaseRepo.create({ ...dto, assessmentProfileId }),
-    );
+    this.assertValid(testCaseErrors(testCase, profile.assessmentType));
+
+    return this.testCaseRepo.save(testCase);
   }
 
   async updateTestCase(
@@ -81,15 +119,76 @@ export class AssessmentProfilesService {
     testCaseId: string,
     dto: UpdateTestCaseDto,
   ) {
-    const testCase = await this.findTestCase(assessmentProfileId, testCaseId);
+    const profile = await this.findById(assessmentProfileId);
+    const testCase = this.testCaseRepo.merge(
+      await this.findTestCase(assessmentProfileId, testCaseId),
+      dto,
+    );
 
-    return this.testCaseRepo.save(this.testCaseRepo.merge(testCase, dto));
+    this.assertValid(testCaseErrors(testCase, profile.assessmentType));
+
+    return this.testCaseRepo.save(testCase);
   }
 
   async removeTestCase(assessmentProfileId: string, testCaseId: string) {
     const testCase = await this.findTestCase(assessmentProfileId, testCaseId);
 
     await this.testCaseRepo.remove(testCase);
+  }
+
+  async findVersions(assessmentProfileId: string, query: PaginationDto) {
+    await this.findById(assessmentProfileId);
+
+    const qb = this.versionRepo
+      .createQueryBuilder('version')
+      .select([
+        'version.id',
+        'version.version',
+        'version.checksum',
+        'version.createdAt',
+      ])
+      .where('version.assessmentProfileId = :assessmentProfileId', {
+        assessmentProfileId,
+      });
+
+    return paginate(qb, query, 'version');
+  }
+
+  findVersion(assessmentProfileId: string, version: number) {
+    return findOneOrFail(
+      this.versionRepo,
+      { where: { assessmentProfileId, version } },
+      'Assessment profile version',
+    );
+  }
+
+  async currentVersion(manager: EntityManager, assessmentProfileId: string) {
+    const unchanged = await this.unchangedVersion(manager, assessmentProfileId);
+
+    if (unchanged.version) return unchanged.version;
+
+    const profile = await manager.findOne(AssessmentProfileEntity, {
+      where: { id: assessmentProfileId },
+      lock: { mode: 'pessimistic_write' },
+    });
+
+    if (!profile) throw new NotFoundException('Assessment profile not found');
+
+    const { version, latest, snapshot, checksum } = await this.unchangedVersion(
+      manager,
+      assessmentProfileId,
+    );
+
+    if (version) return version;
+
+    return manager.save(
+      manager.create(AssessmentProfileVersionEntity, {
+        assessmentProfileId,
+        version: (latest?.version ?? 0) + 1,
+        checksum,
+        snapshot,
+      }),
+    );
   }
 
   findById(id: string) {
@@ -100,11 +199,43 @@ export class AssessmentProfilesService {
     );
   }
 
+  private async unchangedVersion(
+    manager: EntityManager,
+    assessmentProfileId: string,
+  ) {
+    const profile = await manager.findOneBy(AssessmentProfileEntity, {
+      id: assessmentProfileId,
+    });
+
+    if (!profile) throw new NotFoundException('Assessment profile not found');
+
+    const testCases = await manager.findBy(TestCaseEntity, {
+      assessmentProfileId,
+    });
+    const snapshot = buildAssessmentSnapshot(profile, testCases);
+    const checksum = snapshotChecksum(snapshot);
+    const latest = await manager.findOne(AssessmentProfileVersionEntity, {
+      where: { assessmentProfileId },
+      order: { version: 'DESC' },
+    });
+
+    return {
+      version: latest?.checksum === checksum ? latest : null,
+      latest,
+      snapshot,
+      checksum,
+    };
+  }
+
   private findTestCase(assessmentProfileId: string, id: string) {
     return findOneOrFail(
       this.testCaseRepo,
       { where: { id, assessmentProfileId } },
       'Test case',
     );
+  }
+
+  private assertValid(errors: string[]) {
+    if (errors.length) throw new BadRequestException(errors);
   }
 }
