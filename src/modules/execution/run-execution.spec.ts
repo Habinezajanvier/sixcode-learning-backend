@@ -1,0 +1,95 @@
+import { ExecutionRunStatus } from '@/common/constants.common';
+import {
+  executionSettings,
+  FakeExecutionProvider,
+  providerResult,
+} from '../../../test/support/execution';
+import type { ExecutionRequest } from './execution-provider';
+import { ProviderErrorKind } from './execution-provider.error';
+import { runExecution } from './run-execution';
+
+const request: ExecutionRequest = {
+  correlationId: 'job-1',
+  settings: executionSettings({ maxOutputSize: 4 }),
+  files: [{ path: 'main.py', content: 'print(1)' }],
+  stdin: null,
+};
+
+function clock() {
+  let time = 0;
+  const sleeps: number[] = [];
+
+  return {
+    sleeps,
+    now: () => time,
+    sleep: (ms: number) => {
+      sleeps.push(ms);
+      time += ms;
+      return Promise.resolve();
+    },
+  };
+}
+
+describe('runExecution', () => {
+  it('polls until the provider finishes and normalises the result', async () => {
+    const provider = new FakeExecutionProvider({
+      pollsUntilFinished: 2,
+      result: providerResult({ stdout: 'hello' }),
+    });
+    const time = clock();
+
+    const { handle, result } = await runExecution(provider, request, {
+      deadlineMs: 5000,
+      pollIntervalMs: 100,
+      ...time,
+    });
+
+    expect(provider.submitted).toEqual([request]);
+    expect(handle.reference).toBe('run-1');
+    expect(time.sleeps).toEqual([100, 100]);
+    expect(result).toMatchObject({
+      status: ExecutionRunStatus.OUTPUT_LIMIT_EXCEEDED,
+      stdout: 'hell',
+      outputTruncated: true,
+    });
+  });
+
+  it('cancels and reports a retryable timeout when the provider is too slow', async () => {
+    const provider = new FakeExecutionProvider({ pollsUntilFinished: 100 });
+
+    await expect(
+      runExecution(provider, request, {
+        deadlineMs: 250,
+        pollIntervalMs: 100,
+        ...clock(),
+      }),
+    ).rejects.toMatchObject({
+      kind: ProviderErrorKind.TIMEOUT,
+      retryable: true,
+    });
+    expect(provider.cancelled).toEqual(['run-1']);
+  });
+
+  it('times out without cancelling when the provider cannot cancel', async () => {
+    const provider = new FakeExecutionProvider({
+      pollsUntilFinished: 100,
+      cancellable: false,
+    });
+
+    await expect(
+      runExecution(provider, request, { deadlineMs: 0, ...clock() }),
+    ).rejects.toMatchObject({ kind: ProviderErrorKind.TIMEOUT });
+    expect(provider.cancelled).toEqual([]);
+  });
+
+  it('rejects a finished execution that has no result', async () => {
+    const provider = new FakeExecutionProvider({ result: null });
+
+    await expect(
+      runExecution(provider, request, { deadlineMs: 1000, ...clock() }),
+    ).rejects.toMatchObject({
+      kind: ProviderErrorKind.INVALID_RESPONSE,
+      retryable: false,
+    });
+  });
+});
