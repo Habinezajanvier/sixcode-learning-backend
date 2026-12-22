@@ -1,12 +1,17 @@
+import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  IsArray,
   IsEnum,
   IsInt,
   IsNotEmpty,
+  IsNumber,
   IsOptional,
   IsString,
   IsUUID,
   MaxLength,
   Min,
+  ValidateNested,
 } from 'class-validator';
 
 import {
@@ -14,6 +19,21 @@ import {
   ExerciseType,
   PublicationStatus,
 } from '@/common/constants.common';
+
+export class ExerciseSampleDto {
+  @IsString()
+  @MaxLength(10_000)
+  input: string;
+
+  @IsString()
+  @MaxLength(10_000)
+  output: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(5_000)
+  explanation?: string;
+}
 
 export class CreateExerciseDto {
   @IsUUID()
@@ -36,6 +56,21 @@ export class CreateExerciseDto {
   @IsString()
   instructions?: string;
 
+  @IsOptional()
+  @IsString()
+  inputDescription?: string | null;
+
+  @IsOptional()
+  @IsString()
+  outputDescription?: string | null;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => ExerciseSampleDto)
+  samples?: ExerciseSampleDto[];
+
   @IsEnum(Difficulty)
   difficulty: Difficulty;
 
@@ -45,11 +80,22 @@ export class CreateExerciseDto {
 
   @IsOptional()
   @IsUUID()
-  executionProfileId?: string | null;
+  assessmentProfileId?: string | null;
 
   @IsOptional()
-  @IsUUID()
-  assessmentProfileId?: string | null;
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
+  maxScore?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  timeLimit?: number | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  memoryLimit?: number | null;
 
   @IsOptional()
   @IsInt()

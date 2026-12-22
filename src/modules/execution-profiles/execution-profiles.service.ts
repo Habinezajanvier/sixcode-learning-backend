@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 
@@ -8,6 +8,7 @@ import { findOneOrFail } from '@/helpers/repository.helper';
 import { CreateExecutionProfileDto } from './dto/create-execution-profile.dto';
 import { GetExecutionProfilesDto } from './dto/get-execution-profiles.dto';
 import { UpdateExecutionProfileDto } from './dto/update-execution-profile.dto';
+import { executionProfileErrors } from './execution-settings';
 
 @Injectable()
 export class ExecutionProfilesService {
@@ -17,7 +18,7 @@ export class ExecutionProfilesService {
   ) {}
 
   create(dto: CreateExecutionProfileDto) {
-    return this.profileRepo.save(this.profileRepo.create(dto));
+    return this.save(this.profileRepo.create(dto));
   }
 
   findAll(query: GetExecutionProfilesDto) {
@@ -28,9 +29,14 @@ export class ExecutionProfilesService {
         runtimeType: query.runtimeType,
       });
     }
-    if (query.technology) {
-      qb.andWhere('profile.technology = :technology', {
-        technology: query.technology,
+    if (query.provider) {
+      qb.andWhere('profile.provider = :provider', {
+        provider: query.provider,
+      });
+    }
+    if (query.language) {
+      qb.andWhere('profile.language = :language', {
+        language: query.language,
       });
     }
     if (query.search) {
@@ -45,7 +51,7 @@ export class ExecutionProfilesService {
   async update(id: string, dto: UpdateExecutionProfileDto) {
     const profile = await this.findById(id);
 
-    return this.profileRepo.save(this.profileRepo.merge(profile, dto));
+    return this.save(this.profileRepo.merge(profile, dto));
   }
 
   async remove(id: string) {
@@ -60,5 +66,13 @@ export class ExecutionProfilesService {
       { where: { id } },
       'Execution profile',
     );
+  }
+
+  private save(profile: ExecutionProfileEntity) {
+    const errors = executionProfileErrors(profile);
+
+    if (errors.length) throw new BadRequestException(errors);
+
+    return this.profileRepo.save(profile);
   }
 }

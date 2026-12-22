@@ -4,10 +4,15 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
 } from 'class-validator';
 
 export class CreateExerciseFileDto {
+  @IsOptional()
+  @IsUUID()
+  exerciseLanguageId?: string | null;
+
   @IsString()
   @IsNotEmpty()
   @MaxLength(500)
@@ -29,6 +34,10 @@ export class CreateExerciseFileDto {
   @IsOptional()
   @IsBoolean()
   isReadOnly?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  isRequired?: boolean;
 }
 
 export class UpdateExerciseFileDto extends PartialType(CreateExerciseFileDto) {}

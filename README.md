@@ -53,8 +53,8 @@ src/
 | `courses` | `/courses` | Courses in a path |
 | `course-modules` | `/modules` | Modules in a course |
 | `lessons` | `/lessons` | Lesson content |
-| `exercises` | `/exercises`, `/exercises/:id/files` | Exercises and their starter files |
-| `execution-profiles` | `/execution-profiles` | Runtime, limits and entry point for running code |
+| `exercises` | `/exercises`, `/exercises/:id/languages`, `/exercises/:id/files` | Exercises, the languages they can be solved in, and their starter files |
+| `execution-profiles` | `/execution-profiles` | Language, provider, limits, sandbox and environment for running code |
 | `assessment-profiles` | `/assessment-profiles`, `/:id/test-cases` | How a submission is graded, and its test cases |
 | `submissions` | `/submissions` | Learner code submissions |
 | `progress` | `/progress/...` | Enrollments, lesson and exercise progress, completion summaries |
@@ -98,6 +98,8 @@ The schema follows the initial ERD, with these changes:
   - `lesson_progress`: one row per learner and lesson (in progress or completed).
   - `exercise_progress`: one row per learner and exercise, with attempts, best score, best submission and the time it was passed.
 - Course, module and path percentages are calculated when requested, from published content only, so they never go out of date. An enrollment is marked completed when its path reaches 100%.
+- **Exercise languages.** An exercise can be solved in several languages, each backed by an execution profile, with exactly one default. Starter files are either shared by every language or belong to one language; a language file overrides a shared file with the same path.
+- **Execution settings.** An execution profile describes how code runs (provider, language and version, commands, limits, environment, network and sandbox rules). An exercise may tighten or relax the time and memory limits; `resolveExecutionSettings` merges the two.
 - `json` columns are `jsonb`.
 - `contest_exercise_scores` also has `created_at`.
 - Delete rules:
@@ -115,6 +117,7 @@ Not built yet: the execution worker, which would consume `execution_jobs` and wr
 | `yarn build` / `yarn start:prod` | Compile to `dist/` and run it |
 | `yarn lint` / `yarn format` | ESLint (with fixes) / Prettier |
 | `yarn test` | Unit tests |
+| `yarn test:integration` | Integration tests against the `DB_*_TEST` database (its schema is dropped and rebuilt) |
 | `yarn db:create` | Create the configured database if it does not exist |
 | `yarn migration:generate` | Generate a migration from entity changes |
 | `yarn migration:run` / `yarn migration:revert` | Apply or roll back migrations (`:prod` variants run from `dist/`) |
