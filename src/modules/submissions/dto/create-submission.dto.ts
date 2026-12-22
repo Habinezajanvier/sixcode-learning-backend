@@ -4,6 +4,7 @@ import {
   ArrayMinSize,
   IsArray,
   IsNotEmpty,
+  IsOptional,
   IsString,
   IsUUID,
   MaxLength,
@@ -22,6 +23,10 @@ export class SourceFileDto {
 }
 
 export class SourceSnapshotDto {
+  @IsOptional()
+  @IsUUID()
+  exerciseLanguageId?: string;
+
   @IsArray()
   @ArrayMinSize(1)
   @ArrayMaxSize(100)

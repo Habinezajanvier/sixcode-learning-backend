@@ -1,74 +1,51 @@
 import { DataSource } from 'typeorm';
 
-import { Migration1797917328772 } from '@/database/migrations/1797917328772-migration';
-import { Migration1797934124024 } from '@/database/migrations/1797934124024-migration';
 import { Migration1797936401400 } from '@/database/migrations/1797936401400-migration';
 import {
   expectViolation,
-  pendingSchemaChanges,
-  resetSchema,
-  testDataSource,
-} from './support/database';
+  insert as insertRow,
+  migratedDataSource,
+} from '../support/database';
+import { migrationsBefore, migrationsThrough } from '../support/migrations';
+import { seedModule } from '../support/seed';
 
-const previous = [Migration1797917328772, Migration1797934124024];
-const all = [...previous, Migration1797936401400];
-
-describe('exercise and execution schema', () => {
+describe('exercise and execution migration', () => {
   let db: DataSource;
   const ids: Record<string, string> = {};
 
-  const insert = async (sql: string, params: unknown[] = []) => {
-    const [row] = await db.query<{ id: string }[]>(
-      `${sql} RETURNING id`,
-      params,
-    );
-    return row.id;
-  };
+  const insert = (sql: string, params: unknown[] = []) =>
+    insertRow(db, sql, params);
 
   beforeAll(async () => {
-    const legacy = testDataSource(previous);
-    await legacy.initialize();
-    await resetSchema(legacy);
-    await legacy.runMigrations();
-    db = legacy;
-
-    const pathId = await insert(
-      `INSERT INTO learning_paths (title, difficulty) VALUES ('Path', 'beginner')`,
+    db = await migratedDataSource(
+      migrationsThrough(Migration1797936401400),
+      async (legacy) => {
+        db = legacy;
+        ids.module = await seedModule(legacy);
+        ids.python = await insert(
+          `INSERT INTO execution_profiles (name, runtime_type, technology, execution_mode, timeout, memory_limit, cpu_limit)
+           VALUES ('Python', 'container', 'python', 'batch', 5000, 256, 1000)`,
+        );
+        ids.web = await insert(
+          `INSERT INTO execution_profiles (name, runtime_type, technology, execution_mode, timeout, memory_limit, cpu_limit)
+           VALUES ('Web', 'browser', 'javascript', 'interactive', 3000, 128, 500)`,
+        );
+        ids.withProfile = await insert(
+          `INSERT INTO exercises (module_id, title, difficulty, execution_profile_id)
+           VALUES ($1, 'With profile', 'beginner', $2)`,
+          [ids.module, ids.python],
+        );
+        ids.withoutProfile = await insert(
+          `INSERT INTO exercises (module_id, title, difficulty) VALUES ($1, 'Without profile', 'beginner')`,
+          [ids.module],
+        );
+        await insert(
+          `INSERT INTO exercise_files (exercise_id, file_path, is_entry_point) VALUES ($1, 'main.py', true)`,
+          [ids.withProfile],
+        );
+      },
+      migrationsBefore(Migration1797936401400),
     );
-    const courseId = await insert(
-      `INSERT INTO courses (learning_path_id, title) VALUES ($1, 'Course')`,
-      [pathId],
-    );
-    ids.module = await insert(
-      `INSERT INTO modules (course_id, title) VALUES ($1, 'Module')`,
-      [courseId],
-    );
-    ids.python = await insert(
-      `INSERT INTO execution_profiles (name, runtime_type, technology, execution_mode, timeout, memory_limit, cpu_limit)
-       VALUES ('Python', 'container', 'python', 'batch', 5000, 256, 1000)`,
-    );
-    ids.web = await insert(
-      `INSERT INTO execution_profiles (name, runtime_type, technology, execution_mode, timeout, memory_limit, cpu_limit)
-       VALUES ('Web', 'browser', 'javascript', 'interactive', 3000, 128, 500)`,
-    );
-    ids.withProfile = await insert(
-      `INSERT INTO exercises (module_id, title, difficulty, execution_profile_id)
-       VALUES ($1, 'With profile', 'beginner', $2)`,
-      [ids.module, ids.python],
-    );
-    ids.withoutProfile = await insert(
-      `INSERT INTO exercises (module_id, title, difficulty) VALUES ($1, 'Without profile', 'beginner')`,
-      [ids.module],
-    );
-    await insert(
-      `INSERT INTO exercise_files (exercise_id, file_path, is_entry_point) VALUES ($1, 'main.py', true)`,
-      [ids.withProfile],
-    );
-    await legacy.destroy();
-
-    db = testDataSource(all);
-    await db.initialize();
-    await db.runMigrations();
   });
 
   afterAll(async () => {
@@ -125,10 +102,6 @@ describe('exercise and execution schema', () => {
           is_required: false,
         },
       ]);
-    });
-
-    it('leaves the schema in sync with the entities', async () => {
-      expect(await pendingSchemaChanges(db)).toEqual([]);
     });
   });
 
@@ -291,7 +264,10 @@ describe('exercise and execution schema', () => {
     it('migrates up again after reverting', async () => {
       await db.runMigrations();
 
-      expect(await pendingSchemaChanges(db)).toEqual([]);
+      const [{ count }] = await db.query<{ count: number }[]>(
+        `SELECT count(*)::int AS count FROM exercise_languages WHERE is_default`,
+      );
+      expect(count).toBe(1);
     });
   });
 });

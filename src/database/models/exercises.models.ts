@@ -11,10 +11,12 @@ import {
 import {
   Difficulty,
   ExerciseType,
+  ExerciseVisibility,
   PublicationStatus,
 } from '../../common/constants.common';
 import { decimalTransformer } from '../../utils/column-transformers';
 import { enumCheck } from '../../utils/enum';
+import type { AssessmentOverrides } from './assessment.models';
 import { AssessmentProfileEntity } from './assessment.models';
 import { BaseModel } from './base.models';
 import { ExecutionProfileEntity } from './execution.models';
@@ -32,6 +34,7 @@ export interface ExerciseSample {
 @Check(enumCheck('difficulty', Difficulty))
 @Check(enumCheck('exercise_type', ExerciseType))
 @Check(enumCheck('status', PublicationStatus))
+@Check(enumCheck('visibility', ExerciseVisibility))
 @Check('"max_score" > 0')
 @Check('"time_limit" IS NULL OR "time_limit" > 0')
 @Check('"memory_limit" IS NULL OR "memory_limit" > 0')
@@ -93,6 +96,9 @@ export class ExerciseEntity extends BaseModel {
   @JoinColumn({ name: 'assessment_profile_id' })
   assessmentProfile: AssessmentProfileEntity | null;
 
+  @Column({ name: 'assessment_overrides', type: 'jsonb', default: {} })
+  assessmentOverrides: AssessmentOverrides;
+
   @Column({
     name: 'max_score',
     type: 'numeric',
@@ -124,6 +130,13 @@ export class ExerciseEntity extends BaseModel {
 
   @Column({ type: 'varchar', length: 50, default: PublicationStatus.DRAFT })
   status: PublicationStatus;
+
+  @Column({
+    type: 'varchar',
+    length: 50,
+    default: ExerciseVisibility.PUBLIC,
+  })
+  visibility: ExerciseVisibility;
 
   @OneToMany(() => ExerciseLanguageEntity, (language) => language.exercise)
   languages: ExerciseLanguageEntity[];

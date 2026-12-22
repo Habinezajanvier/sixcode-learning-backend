@@ -1,6 +1,6 @@
 import { IsEnum, IsOptional, IsUUID } from 'class-validator';
 
-import { SubmissionStatus } from '@/common/constants.common';
+import { SubmissionContext, SubmissionStatus } from '@/common/constants.common';
 import { PaginationDto } from '@/common/pagination.dto';
 
 export class GetSubmissionsDto extends PaginationDto {
@@ -11,4 +11,8 @@ export class GetSubmissionsDto extends PaginationDto {
   @IsOptional()
   @IsEnum(SubmissionStatus)
   status?: SubmissionStatus;
+
+  @IsOptional()
+  @IsEnum(SubmissionContext)
+  context?: SubmissionContext;
 }

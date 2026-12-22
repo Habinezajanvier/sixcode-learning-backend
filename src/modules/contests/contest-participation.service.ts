@@ -12,6 +12,10 @@ import {
   ContestEventType,
   ContestParticipantStatus,
   ContestStatus,
+  ContestSubmissionStatus,
+  ContestVisibility,
+  LateSubmissionPolicy,
+  SubmissionContext,
 } from '@/common/constants.common';
 import { PaginationDto } from '@/common/pagination.dto';
 import {
@@ -24,9 +28,15 @@ import {
 import { paginate } from '@/helpers/pagination.helper';
 import { findOneOrFail } from '@/helpers/repository.helper';
 import { SubmissionsService } from '../submissions/submissions.service';
+import { inviteCodeMatches } from './contest-invites';
+import { clockStart, participantDeadline } from './contest-schedule';
 import { CreateContestSubmissionDto } from './dto/create-contest-submission.dto';
 
-const OPEN_FOR_REGISTRATION = [ContestStatus.SCHEDULED, ContestStatus.ACTIVE];
+const OPEN_FOR_REGISTRATION = [
+  ContestStatus.PUBLISHED,
+  ContestStatus.SCHEDULED,
+  ContestStatus.ACTIVE,
+];
 const COMPETING = [
   ContestParticipantStatus.REGISTERED,
   ContestParticipantStatus.ACTIVE,
@@ -44,17 +54,25 @@ export class ContestParticipationService {
     private readonly submissionsService: SubmissionsService,
   ) {}
 
-  register(learnerReference: string, contestId: string) {
+  register(learnerReference: string, contestId: string, inviteCode?: string) {
     return this.contestRepo.manager.transaction(async (manager) => {
       const contest = await this.lockContest(manager, contestId);
-      const now = new Date();
-
-      this.assertRegistrationOpen(contest, now);
-
       const existing = await manager.findOneBy(ContestParticipantEntity, {
         contestId,
         learnerReference,
       });
+
+      if (
+        !existing &&
+        contest.visibility === ContestVisibility.PRIVATE &&
+        !inviteCodeMatches(contest.inviteCode, inviteCode)
+      ) {
+        throw new NotFoundException('Contest not found');
+      }
+
+      const now = new Date();
+
+      this.assertRegistrationOpen(contest, now);
 
       if (existing && COMPETING.includes(existing.status)) return existing;
 
@@ -64,6 +82,8 @@ export class ContestParticipationService {
 
       await this.assertCapacity(manager, contest);
 
+      const registeredAt = existing?.registeredAt ?? now;
+      const startedAt = clockStart(contest, registeredAt);
       const participant = manager.merge(
         ContestParticipantEntity,
         existing ?? manager.create(ContestParticipantEntity),
@@ -71,7 +91,9 @@ export class ContestParticipationService {
           contestId,
           learnerReference,
           status: ContestParticipantStatus.REGISTERED,
-          registeredAt: now,
+          registeredAt,
+          startedAt,
+          deadlineAt: participantDeadline(contest, startedAt),
         },
       );
 
@@ -127,11 +149,7 @@ export class ContestParticipationService {
       );
       const now = new Date();
 
-      if (
-        contest.status !== ContestStatus.ACTIVE ||
-        now < contest.startAt ||
-        now > contest.endAt
-      ) {
+      if (contest.status !== ContestStatus.ACTIVE || now < contest.startAt) {
         throw new BadRequestException(
           'This contest is not accepting submissions',
         );
@@ -141,6 +159,7 @@ export class ContestParticipationService {
         manager,
         contestId,
         learnerReference,
+        true,
       );
 
       const contestExercise = await findOneOrFail(
@@ -149,11 +168,40 @@ export class ContestParticipationService {
         'Contest exercise',
       );
 
+      if (participant.status === ContestParticipantStatus.REGISTERED) {
+        participant.status = ContestParticipantStatus.ACTIVE;
+        await manager.save(participant);
+      }
+
+      const isLate = now > participant.deadlineAt;
+
+      if (
+        isLate &&
+        contest.lateSubmissionPolicy === LateSubmissionPolicy.REJECT
+      ) {
+        throw new BadRequestException('Your contest time is over');
+      }
+
+      const attempts = await manager.countBy(ContestSubmissionEntity, {
+        contestParticipantId: participant.id,
+        contestExerciseId: contestExercise.id,
+      });
+
+      if (contest.submissionLimit && attempts >= contest.submissionLimit) {
+        throw new BadRequestException(
+          'You have reached the submission limit for this exercise',
+        );
+      }
+
       const submission = await this.submissionsService.submit(
         manager,
         learnerReference,
         contestExercise.exerciseId,
         dto.sourceSnapshot,
+        {
+          context: SubmissionContext.CONTEST,
+          exerciseLanguageId: dto.exerciseLanguageId,
+        },
       );
 
       const contestSubmission = await manager.save(
@@ -162,15 +210,14 @@ export class ContestParticipationService {
           contestExerciseId: contestExercise.id,
           contestParticipantId: participant.id,
           submissionId: submission.id,
+          attemptNumber: attempts + 1,
           submittedAt: submission.submittedAt,
+          isLate,
+          status: isLate
+            ? ContestSubmissionStatus.UNSCORED
+            : ContestSubmissionStatus.PENDING,
         }),
       );
-
-      if (participant.status === ContestParticipantStatus.REGISTERED) {
-        participant.status = ContestParticipantStatus.ACTIVE;
-        participant.joinedAt = now;
-        await manager.save(participant);
-      }
 
       await this.recordEvent(
         manager,
@@ -180,6 +227,7 @@ export class ContestParticipationService {
           participantId: participant.id,
           contestExerciseId: contestExercise.id,
           submissionId: submission.id,
+          isLate,
         },
       );
 
@@ -204,10 +252,13 @@ export class ContestParticipationService {
   }
 
   private async lockContest(manager: EntityManager, contestId: string) {
-    const contest = await manager.findOne(ContestEntity, {
-      where: { id: contestId },
-      lock: { mode: 'pessimistic_write' },
-    });
+    const contest = await manager
+      .createQueryBuilder(ContestEntity, 'contest')
+      .addSelect('contest.inviteCode')
+      .where('contest.id = :contestId', { contestId })
+      .andWhere('contest.status <> :draft', { draft: ContestStatus.DRAFT })
+      .setLock('pessimistic_write')
+      .getOne();
 
     if (!contest) throw new NotFoundException('Contest not found');
 
@@ -218,10 +269,11 @@ export class ContestParticipationService {
     manager: EntityManager,
     contestId: string,
     learnerReference: string,
+    lock = false,
   ) {
-    const participant = await manager.findOneBy(ContestParticipantEntity, {
-      contestId,
-      learnerReference,
+    const participant = await manager.findOne(ContestParticipantEntity, {
+      where: { contestId, learnerReference },
+      ...(lock && { lock: { mode: 'pessimistic_write' as const } }),
     });
 
     if (!participant || !COMPETING.includes(participant.status)) {
@@ -238,7 +290,7 @@ export class ContestParticipationService {
     if (
       !OPEN_FOR_REGISTRATION.includes(contest.status) ||
       (opensAt && now < opensAt) ||
-      now > closesAt
+      now >= closesAt
     ) {
       throw new BadRequestException('Registration for this contest is closed');
     }

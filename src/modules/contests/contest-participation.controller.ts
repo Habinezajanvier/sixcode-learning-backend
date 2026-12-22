@@ -16,6 +16,7 @@ import { CurrentUser } from '@/common/decorators/user.decorator';
 import { PaginationDto } from '@/common/pagination.dto';
 import { ContestParticipationService } from './contest-participation.service';
 import { CreateContestSubmissionDto } from './dto/create-contest-submission.dto';
+import { RegisterContestDto } from './dto/register-contest.dto';
 
 @ApiTags('Contest participation')
 @Controller('contests/:id')
@@ -28,8 +29,9 @@ export class ContestParticipationController {
   register(
     @CurrentUser('id') learner: string,
     @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: RegisterContestDto,
   ) {
-    return this.participationService.register(learner, id);
+    return this.participationService.register(learner, id, dto.inviteCode);
   }
 
   @Delete('registration')

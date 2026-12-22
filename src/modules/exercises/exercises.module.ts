@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
+import { AssessmentProfileEntity } from '@/database/models/assessment.models';
 import {
   ExerciseEntity,
   ExerciseFileEntity,
@@ -13,6 +14,7 @@ import { ExercisesService } from './exercises.service';
 @Module({
   imports: [
     TypeOrmModule.forFeature([
+      AssessmentProfileEntity,
       ExerciseEntity,
       ExerciseFileEntity,
       ExerciseLanguageEntity,

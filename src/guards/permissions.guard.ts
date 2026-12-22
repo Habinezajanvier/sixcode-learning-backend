@@ -6,8 +6,9 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 
-import { Permission, Role } from '@/common/constants.common';
+import { Permission } from '@/common/constants.common';
 import { PERMISSIONS_KEY } from '@/common/decorators/permission.decorator';
+import { hasPermission } from '@/helpers/permission.helper';
 import type { AuthenticatedRequest } from '@/types/auth';
 
 @Injectable()
@@ -23,10 +24,7 @@ export class PermissionsGuard implements CanActivate {
 
     const { user } = context.switchToHttp().getRequest<AuthenticatedRequest>();
 
-    if (user.role === Role.ADMIN) return true;
-    if (required.some((permission) => user.permissions.includes(permission))) {
-      return true;
-    }
+    if (hasPermission(user, ...required)) return true;
 
     throw new ForbiddenException("You don't have permission to do this");
   }

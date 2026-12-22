@@ -219,17 +219,20 @@ export class ProgressService {
     manager: EntityManager,
     learnerReference: string,
     exerciseId: string,
-  ) {
-    await manager.query(
+  ): Promise<number> {
+    const [{ attempts }] = await manager.query<{ attempts: number }[]>(
       `INSERT INTO exercise_progress
         (learner_reference, exercise_id, status, attempts, last_attempted_at)
       VALUES ($1, $2, $3, 1, now())
       ON CONFLICT (learner_reference, exercise_id) DO UPDATE SET
         attempts = exercise_progress.attempts + 1,
         last_attempted_at = now(),
-        updated_at = now()`,
+        updated_at = now()
+      RETURNING attempts`,
       [learnerReference, exerciseId, ExerciseProgressStatus.ATTEMPTED],
     );
+
+    return attempts;
   }
 
   private async refreshEnrollment(

@@ -25,6 +25,11 @@ export enum LessonContentType {
   INTERACTIVE = 'interactive',
 }
 
+export enum ExerciseVisibility {
+  PUBLIC = 'public',
+  CONTEST_ONLY = 'contest_only',
+}
+
 export enum ExerciseType {
   CODING = 'coding',
   PROJECT = 'project',
@@ -52,9 +57,42 @@ export enum NetworkAccess {
 }
 
 export enum AssessmentType {
-  TEST_SUITE = 'test_suite',
   OUTPUT_MATCH = 'output_match',
+  FUNCTION = 'function',
+  TEST_SUITE = 'test_suite',
   STATIC_ANALYSIS = 'static_analysis',
+  CUSTOM = 'custom',
+}
+
+export enum GradingStrategy {
+  BINARY = 'binary',
+  PARTIAL = 'partial',
+  MANUAL = 'manual',
+}
+
+export enum RoundingMode {
+  HALF_UP = 'half_up',
+  DOWN = 'down',
+  UP = 'up',
+}
+
+export enum ReviewStatus {
+  PENDING = 'pending',
+  COMPLETED = 'completed',
+  CANCELLED = 'cancelled',
+}
+
+export enum FeedbackVisibility {
+  SCORE_ONLY = 'score_only',
+  SUMMARY = 'summary',
+  DETAILED = 'detailed',
+}
+
+export enum ComparisonMode {
+  EXACT = 'exact',
+  TRIMMED = 'trimmed',
+  WHITESPACE_INSENSITIVE = 'whitespace_insensitive',
+  STRUCTURAL = 'structural',
 }
 
 export enum TestType {
@@ -66,9 +104,27 @@ export enum TestType {
 
 export enum SubmissionStatus {
   PENDING = 'pending',
-  PROCESSING = 'processing',
-  COMPLETED = 'completed',
+  QUEUED = 'queued',
+  RUNNING = 'running',
+  EXECUTED = 'executed',
+  ASSESSING = 'assessing',
+  AWAITING_REVIEW = 'awaiting_review',
+  ACCEPTED = 'accepted',
+  REJECTED = 'rejected',
   FAILED = 'failed',
+  CANCELLED = 'cancelled',
+}
+
+export enum SubmissionContext {
+  PRACTICE = 'practice',
+  CONTEST = 'contest',
+}
+
+export enum SubmissionFailureReason {
+  PROVIDER_ERROR = 'provider_error',
+  WORKER_ERROR = 'worker_error',
+  INFRASTRUCTURE_TIMEOUT = 'infrastructure_timeout',
+  ASSESSMENT_ERROR = 'assessment_error',
 }
 
 export enum ExecutionJobStatus {
@@ -80,11 +136,35 @@ export enum ExecutionJobStatus {
   CANCELLED = 'cancelled',
 }
 
+export enum ExecutionFailureReason {
+  INVALID_JOB = 'invalid_job',
+  PROVIDER_ERROR = 'provider_error',
+  WORKER_ERROR = 'worker_error',
+  INFRASTRUCTURE_TIMEOUT = 'infrastructure_timeout',
+}
+
+export enum ExecutionRunStatus {
+  COMPLETED = 'completed',
+  COMPILATION_ERROR = 'compilation_error',
+  RUNTIME_ERROR = 'runtime_error',
+  TIME_LIMIT_EXCEEDED = 'time_limit_exceeded',
+  MEMORY_LIMIT_EXCEEDED = 'memory_limit_exceeded',
+  OUTPUT_LIMIT_EXCEEDED = 'output_limit_exceeded',
+  INTERNAL_ERROR = 'internal_error',
+}
+
 export enum AssessmentStatus {
   PENDING = 'pending',
-  PASSED = 'passed',
-  FAILED = 'failed',
+  COMPLETED = 'completed',
+  AWAITING_REVIEW = 'awaiting_review',
   ERROR = 'error',
+}
+
+export enum AssessmentFailureReason {
+  INVALID_SUBMISSION = 'invalid_submission',
+  COMPILATION_ERROR = 'compilation_error',
+  ASSESSMENT_TIMEOUT = 'assessment_timeout',
+  INFRASTRUCTURE_ERROR = 'infrastructure_error',
 }
 
 export enum TestCaseResultStatus {
@@ -94,8 +174,19 @@ export enum TestCaseResultStatus {
   SKIPPED = 'skipped',
 }
 
+export enum TestFailureReason {
+  WRONG_ANSWER = 'wrong_answer',
+  COMPILATION_ERROR = 'compilation_error',
+  RUNTIME_ERROR = 'runtime_error',
+  TIME_LIMIT_EXCEEDED = 'time_limit_exceeded',
+  MEMORY_LIMIT_EXCEEDED = 'memory_limit_exceeded',
+  OUTPUT_LIMIT_EXCEEDED = 'output_limit_exceeded',
+  INFRASTRUCTURE_ERROR = 'infrastructure_error',
+}
+
 export enum ContestStatus {
   DRAFT = 'draft',
+  PUBLISHED = 'published',
   SCHEDULED = 'scheduled',
   ACTIVE = 'active',
   ENDED = 'ended',
@@ -118,7 +209,23 @@ export enum ContestParticipantStatus {
 export enum ContestSubmissionStatus {
   PENDING = 'pending',
   SCORED = 'scored',
+  UNSCORED = 'unscored',
   REJECTED = 'rejected',
+}
+
+export enum LateSubmissionPolicy {
+  ACCEPT_UNSCORED = 'accept_unscored',
+  REJECT = 'reject',
+}
+
+export enum LeaderboardVisibility {
+  LIVE = 'live',
+  AFTER_END = 'after_end',
+  HIDDEN = 'hidden',
+}
+
+export enum ContestScoringStrategy {
+  BEST_SUBMISSION = 'best_submission',
 }
 
 export enum ContestEventType {

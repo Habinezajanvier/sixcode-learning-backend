@@ -15,6 +15,8 @@ import { ApiTags } from '@nestjs/swagger';
 
 import { Permission } from '@/common/constants.common';
 import { Permissions } from '@/common/decorators/permission.decorator';
+import { CurrentUser } from '@/common/decorators/user.decorator';
+import type { AuthUser } from '@/types/auth';
 import { CreateExerciseDto } from './dto/create-exercise.dto';
 import {
   CreateExerciseFileDto,
@@ -40,13 +42,16 @@ export class ExercisesController {
   }
 
   @Get()
-  findAll(@Query() query: GetExercisesDto) {
-    return this.exercisesService.findAll(query);
+  findAll(@Query() query: GetExercisesDto, @CurrentUser() user: AuthUser) {
+    return this.exercisesService.findAll(query, user);
   }
 
   @Get(':id')
-  findOne(@Param('id', ParseUUIDPipe) id: string) {
-    return this.exercisesService.findOne(id);
+  findOne(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.exercisesService.findOne(id, user);
   }
 
   @Permissions(Permission.ACADEMY)
