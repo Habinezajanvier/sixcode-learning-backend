@@ -29,5 +29,62 @@ services:
       db:
         condition: service_healthy
 
+  judge0-server:
+    image: judge0/judge0:1.13.1
+    platform: linux/amd64
+    profiles: [judge0]
+    restart: unless-stopped
+    privileged: true
+    volumes:
+      - ./docker/judge0/judge0.conf:/judge0.conf:ro
+    ports:
+      - ${JUDGE0_PORT:-2358}:2358
+    depends_on:
+      judge0-db:
+        condition: service_healthy
+      judge0-redis:
+        condition: service_healthy
+
+  judge0-workers:
+    image: judge0/judge0:1.13.1
+    platform: linux/amd64
+    profiles: [judge0]
+    command: ['./scripts/workers']
+    restart: unless-stopped
+    privileged: true
+    volumes:
+      - ./docker/judge0/judge0.conf:/judge0.conf:ro
+    depends_on:
+      judge0-db:
+        condition: service_healthy
+      judge0-redis:
+        condition: service_healthy
+
+  judge0-db:
+    image: postgres:16-alpine
+    profiles: [judge0]
+    restart: unless-stopped
+    env_file: docker/judge0/judge0.conf
+    volumes:
+      - judge0_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  judge0-redis:
+    image: redis:7-alpine
+    profiles: [judge0]
+    restart: unless-stopped
+    env_file: docker/judge0/judge0.conf
+    command: ['sh', '-c', 'exec redis-server --appendonly no --requirepass "$$REDIS_PASSWORD"']
+    healthcheck:
+      test: ['CMD-SHELL', 'redis-cli -a "$$REDIS_PASSWORD" --no-auth-warning ping | grep PONG']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
 volumes:
   db_data:
+  judge0_db_data:

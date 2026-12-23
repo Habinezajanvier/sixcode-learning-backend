@@ -15,6 +15,7 @@
     "test": "NODE_OPTIONS=--experimental-vm-modules jest",
     "test:watch": "NODE_OPTIONS=--experimental-vm-modules jest --watch",
     "test:cov": "NODE_OPTIONS=--experimental-vm-modules jest --coverage",
+    "test:judge0": "NODE_OPTIONS=--experimental-vm-modules jest --config test/jest-judge0.json --runInBand",
     "test:integration": "NODE_ENV=test NODE_OPTIONS=--experimental-vm-modules jest --config test/jest-integration.json --runInBand",
     "db:create": "ts-node -r tsconfig-paths/register src/database/create.ts",
     "migration:create": "typeorm migration:create ./src/database/migrations/migration",

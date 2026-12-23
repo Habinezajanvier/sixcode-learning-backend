@@ -11,6 +11,7 @@ type Limits = Pick<
 >;
 
 const OUTPUT_FIELDS = ['stdout', 'stderr', 'compileOutput'] as const;
+const MEMORY_EXHAUSTED = 0.95;
 
 export function truncateBytes(text: string, maxBytes: number) {
   const bytes = Buffer.from(text);
@@ -43,6 +44,13 @@ export function finalizeResult(
 
   if (raw.status === ExecutionRunStatus.COMPLETED) {
     result.status = enforcedStatus(raw, limits, result.outputTruncated);
+  }
+  if (
+    raw.status === ExecutionRunStatus.RUNTIME_ERROR &&
+    raw.memoryKb !== null &&
+    raw.memoryKb >= limits.memoryLimit * 1024 * MEMORY_EXHAUSTED
+  ) {
+    result.status = ExecutionRunStatus.MEMORY_LIMIT_EXCEEDED;
   }
 
   return result;

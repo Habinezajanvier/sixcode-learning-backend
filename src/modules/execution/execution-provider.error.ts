@@ -7,6 +7,7 @@ export enum ProviderErrorKind {
   UNAVAILABLE = 'unavailable',
   RATE_LIMITED = 'rate_limited',
   TIMEOUT = 'timeout',
+  ENGINE_FAILURE = 'engine_failure',
   NOT_FOUND = 'not_found',
   REJECTED = 'rejected',
   UNSUPPORTED = 'unsupported',
@@ -17,6 +18,7 @@ const RETRYABLE = new Set([
   ProviderErrorKind.UNAVAILABLE,
   ProviderErrorKind.RATE_LIMITED,
   ProviderErrorKind.TIMEOUT,
+  ProviderErrorKind.ENGINE_FAILURE,
 ]);
 
 export class ExecutionProviderError extends Error {

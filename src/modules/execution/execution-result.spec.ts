@@ -73,6 +73,19 @@ describe('finalizeResult', () => {
     ).toBe(ExecutionRunStatus.MEMORY_LIMIT_EXCEEDED);
   });
 
+  it('reports a crash at the memory limit as exceeding it', () => {
+    const crashed = (memoryKb: number) =>
+      finalizeResult(
+        providerResult({ status: ExecutionRunStatus.RUNTIME_ERROR, memoryKb }),
+        limits,
+      ).status;
+
+    expect(crashed(64 * 1024 * 0.95)).toBe(
+      ExecutionRunStatus.MEMORY_LIMIT_EXCEEDED,
+    );
+    expect(crashed(1024)).toBe(ExecutionRunStatus.RUNTIME_ERROR);
+  });
+
   it('keeps the provider verdict for failed runs', () => {
     expect(
       finalizeResult(
