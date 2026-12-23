@@ -139,4 +139,13 @@ describe('Judge0 (live)', () => {
       stdout: "it's from judge0\n",
     });
   });
+
+  it('checks profile limits against the Judge0 maximums', async () => {
+    await expect(
+      adapter.checkLimits(executionSettings({ memoryLimit: 500 })),
+    ).resolves.toEqual([]);
+    await expect(
+      adapter.checkLimits(executionSettings({ timeout: 60_000 })),
+    ).resolves.toEqual(['timeout must be at most 20000 ms on this Judge0']);
+  });
 });

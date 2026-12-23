@@ -3,12 +3,12 @@ import { posix } from 'path';
 import { ExecutionProvider, NetworkAccess } from '@/common/constants.common';
 import type { SourceFile } from '@/database/models/submissions.models';
 import { createZip, type ZipEntry } from '@/utils/zip';
-import type { ExecutionRequest } from '../execution-provider';
+import type { ExecutionLimits, ExecutionRequest } from '../execution-provider';
 import {
   ExecutionProviderError,
   ProviderErrorKind,
 } from '../execution-provider.error';
-import type { Judge0SubmissionRequest } from './judge0.types';
+import type { Judge0ConfigInfo, Judge0SubmissionRequest } from './judge0.types';
 
 const SCRIPT_FILES = new Set(['compile', 'run']);
 
@@ -68,6 +68,51 @@ export function toJudge0Submission(
     source_code: base64(entry.content),
     ...(others.length && { additional_files: zipBase64(others) }),
   };
+}
+
+export function judge0LimitProblems(
+  limits: ExecutionLimits,
+  config: Judge0ConfigInfo,
+) {
+  const problems: string[] = [];
+  const atMost = (name: string, value: number, max: number, unit: string) => {
+    if (value > max) {
+      problems.push(`${name} must be at most ${max} ${unit} on this Judge0`);
+    }
+  };
+
+  atMost('timeLimit', limits.timeLimit, config.max_cpu_time_limit * 1000, 'ms');
+  atMost('timeout', limits.timeout, config.max_wall_time_limit * 1000, 'ms');
+  atMost(
+    'memoryLimit',
+    limits.memoryLimit,
+    Math.floor(config.max_memory_limit / 1024),
+    'MB',
+  );
+  if (limits.sandbox.maxProcesses) {
+    atMost(
+      'sandbox.maxProcesses',
+      limits.sandbox.maxProcesses,
+      config.max_max_processes_and_or_threads,
+      'processes',
+    );
+  }
+  if (limits.sandbox.maxFileSize) {
+    atMost(
+      'sandbox.maxFileSize',
+      limits.sandbox.maxFileSize,
+      config.max_max_file_size * 1024,
+      'bytes',
+    );
+  }
+  if (
+    limits.networkAccess === NetworkAccess.ENABLED &&
+    !config.allow_enable_network
+  ) {
+    problems.push('networkAccess cannot be enabled on this Judge0');
+  }
+
+  return problems;
 }
 
 function scriptedProject({ settings, files }: ExecutionRequest) {

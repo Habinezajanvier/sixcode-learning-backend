@@ -16,6 +16,11 @@ export interface ExecutionRequest {
   stdin: string | null;
 }
 
+export type ExecutionLimits = Pick<
+  ExecutionSettings,
+  'timeLimit' | 'timeout' | 'memoryLimit' | 'networkAccess' | 'sandbox'
+>;
+
 export interface ExecutionHandle {
   provider: ExecutionProvider;
   reference: string;
@@ -51,4 +56,5 @@ export interface ExecutionProviderAdapter {
   result(handle: ExecutionHandle): Promise<ProviderExecutionResult | null>;
   cancel?(handle: ExecutionHandle): Promise<void>;
   discard?(handle: ExecutionHandle): Promise<void>;
+  checkLimits?(limits: ExecutionLimits): Promise<string[]>;
 }
