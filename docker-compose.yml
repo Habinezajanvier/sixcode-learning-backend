@@ -7,7 +7,7 @@ services:
       POSTGRES_PASSWORD: ${DB_PASS_DEV:-postgres}
       POSTGRES_DB: ${DB_NAME_DEV:-sixcode_learning}
     ports:
-      - ${DB_PORT_DEV:-5432}:5432
+      - ${DB_PORT_DEV:-5430}:5432
     volumes:
       - db_data:/var/lib/postgresql
     healthcheck:
@@ -33,17 +33,32 @@ services:
       timeout: 10s
       retries: 6
 
-  api:
+  # Applies pending migrations, then exits. The api starts only once it succeeds.
+  migrate:
     build: .
-    profiles: [api]
+    # profiles: [api]
     env_file: .env
-    environment:
+    environment: &db-env
       DB_HOST_DEV: db
       DB_PORT_DEV: 5432
+    command: ['node', 'node_modules/typeorm/cli.js', 'migration:run', '-d', 'dist/database/index.js']
+    restart: 'no'
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build: .
+    # profiles: [api]
+    env_file: .env
+    environment:
+      <<: *db-env
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-sixcode}:${RABBITMQ_PASS:-sixcode}@rabbitmq:5672
     ports:
       - ${PORT:-3000}:${PORT:-3000}
     depends_on:
+      migrate:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
       rabbitmq:
