@@ -82,7 +82,7 @@ describe('submissions', () => {
       expect(stored).toMatchObject({
         attemptNumber: 2,
         context: 'practice',
-        status: 'pending',
+        status: 'queued',
         maxScore: 20,
         executionProfileId: ids.python,
         executionSettings: {
@@ -167,6 +167,13 @@ describe('submissions', () => {
 
     beforeEach(async () => {
       id = (await create('lifecycle')).id;
+      await db.query(`DELETE FROM execution_jobs WHERE submission_id = $1`, [
+        id,
+      ]);
+      await db.query(
+        `UPDATE submissions SET status = 'pending' WHERE id = $1`,
+        [id],
+      );
     });
 
     it('moves through the lifecycle and records completion', async () => {
@@ -239,6 +246,7 @@ describe('submissions', () => {
       created.first = (await create('constraints')).id;
       created.second = (await create('constraints')).id;
       created.other = (await create('someone-else')).id;
+      await db.query(`DELETE FROM execution_jobs`);
     });
 
     it('rejects a score above the maximum', async () => {

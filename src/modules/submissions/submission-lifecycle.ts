@@ -1,4 +1,7 @@
+import type { EntityManager } from 'typeorm';
+
 import { SubmissionStatus } from '@/common/constants.common';
+import { SubmissionEntity } from '@/database/models/submissions.models';
 
 const {
   PENDING,
@@ -44,4 +47,37 @@ export function statusesLeadingTo(to: SubmissionStatus): SubmissionStatus[] {
   return Object.values(SubmissionStatus).filter((from) =>
     canTransition(from, to),
   );
+}
+
+export type SubmissionOutcome = Partial<
+  Pick<
+    SubmissionEntity,
+    | 'score'
+    | 'maxScore'
+    | 'passed'
+    | 'feedback'
+    | 'failureReason'
+    | 'currentAssessmentResultId'
+  >
+>;
+
+export async function transitionSubmission(
+  manager: EntityManager,
+  id: string,
+  status: SubmissionStatus,
+  outcome: SubmissionOutcome = {},
+) {
+  const result = await manager
+    .createQueryBuilder()
+    .update(SubmissionEntity)
+    .set({
+      ...outcome,
+      status,
+      completedAt: COMPLETED_STATUSES.includes(status) ? () => 'now()' : null,
+    })
+    .where('id = :id', { id })
+    .andWhere('status IN (:...from)', { from: statusesLeadingTo(status) })
+    .execute();
+
+  return result.affected === 1;
 }

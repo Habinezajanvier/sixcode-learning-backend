@@ -5,6 +5,8 @@ const settings = {
   baseUrl: 'http://judge0.internal',
   authHeader: 'X-Auth-Token',
   authToken: 'secret',
+  authzHeader: 'X-Auth-User',
+  authzToken: 'admin-secret',
   requestTimeoutMs: 1000,
   languageCacheMs: 1000,
 };
@@ -63,6 +65,28 @@ describe('Judge0Client', () => {
     await client.get('/about').catch((error: { details: unknown }) => {
       expect(JSON.stringify(error.details)).not.toContain('secret');
     });
+  });
+
+  it('deletes with the admin token', async () => {
+    const fetchFn = respond(200, { token: 'abc' });
+    await new Judge0Client(settings, fetchFn).delete('/submissions/abc');
+
+    const [, init] = fetchFn.mock.calls[0];
+    const headers = new Headers(init?.headers);
+    expect(init?.method).toBe('DELETE');
+    expect(headers.get('X-Auth-User')).toBe('admin-secret');
+    expect(headers.get('X-Auth-Token')).toBe('secret');
+  });
+
+  it('cannot delete without the admin token', async () => {
+    const fetchFn = respond(200, {});
+    const client = new Judge0Client({ ...settings, authzToken: null }, fetchFn);
+
+    expect(client.canDelete).toBe(false);
+    await expect(client.delete('/submissions/abc')).rejects.toMatchObject({
+      kind: ProviderErrorKind.UNSUPPORTED,
+    });
+    expect(fetchFn).not.toHaveBeenCalled();
   });
 
   it('reports an unreachable Judge0 as retryable', async () => {

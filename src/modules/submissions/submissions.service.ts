@@ -24,11 +24,16 @@ import { paginate } from '@/helpers/pagination.helper';
 import { findOneOrFail } from '@/helpers/repository.helper';
 import { resolveAssessmentSettings } from '../assessment-profiles/assessment-rules';
 import { AssessmentProfilesService } from '../assessment-profiles/assessment-profiles.service';
+import { ExecutionJobsService } from '../execution-jobs/execution-jobs.service';
 import { resolveExecutionSettings } from '../execution-profiles/execution-settings';
+import { executionRequestErrors } from '../execution/execution-request';
 import { ProgressService } from '../progress/progress.service';
 import { CreateSubmissionDto } from './dto/create-submission.dto';
 import { GetSubmissionsDto } from './dto/get-submissions.dto';
-import { COMPLETED_STATUSES, statusesLeadingTo } from './submission-lifecycle';
+import {
+  type SubmissionOutcome,
+  transitionSubmission,
+} from './submission-lifecycle';
 
 const LEARNER_FIELDS = [
   'submission.id',
@@ -50,18 +55,6 @@ export interface SubmitOptions {
   exerciseLanguageId?: string;
 }
 
-export type SubmissionOutcome = Partial<
-  Pick<
-    SubmissionEntity,
-    | 'score'
-    | 'maxScore'
-    | 'passed'
-    | 'feedback'
-    | 'failureReason'
-    | 'currentAssessmentResultId'
-  >
->;
-
 @Injectable()
 export class SubmissionsService {
   constructor(
@@ -74,6 +67,8 @@ export class SubmissionsService {
     private readonly progressService: ProgressService,
 
     private readonly assessmentProfilesService: AssessmentProfilesService,
+
+    private readonly executionJobs: ExecutionJobsService,
   ) {}
 
   async create(learnerReference: string, dto: CreateSubmissionDto) {
@@ -106,6 +101,8 @@ export class SubmissionsService {
         ),
     );
 
+    await this.executionJobs.dispatchPending(submission.id);
+
     return this.findOne(learnerReference, submission.id);
   }
 
@@ -133,13 +130,21 @@ export class SubmissionsService {
           exercise.assessmentProfileId,
         )
       : null;
+    const executionSettings = resolveExecutionSettings(
+      language.executionProfile,
+      exercise,
+    );
+    const problems = executionRequestErrors(executionSettings, sourceSnapshot);
+
+    if (problems.length) throw new BadRequestException(problems);
+
     const attemptNumber = await this.progressService.recordExerciseAttempt(
       manager,
       learnerReference,
       exerciseId,
     );
 
-    return manager.save(
+    const submission = await manager.save(
       manager.create(SubmissionEntity, {
         learnerReference,
         exerciseId,
@@ -147,10 +152,7 @@ export class SubmissionsService {
         attemptNumber,
         sourceSnapshot,
         executionProfileId: language.executionProfileId,
-        executionSettings: resolveExecutionSettings(
-          language.executionProfile,
-          exercise,
-        ),
+        executionSettings,
         assessmentProfileVersionId: assessmentVersion?.id ?? null,
         assessmentSettings: assessmentVersion
           ? resolveAssessmentSettings(
@@ -162,27 +164,23 @@ export class SubmissionsService {
         maxScore: exercise.maxScore,
       }),
     );
+
+    await this.executionJobs.enqueue(manager, submission);
+
+    return submission;
   }
 
-  async transition(
+  dispatchExecution(submissionId: string) {
+    return this.executionJobs.dispatchPending(submissionId);
+  }
+
+  transition(
     manager: EntityManager,
     id: string,
     status: SubmissionStatus,
     outcome: SubmissionOutcome = {},
   ) {
-    const result = await manager
-      .createQueryBuilder()
-      .update(SubmissionEntity)
-      .set({
-        ...outcome,
-        status,
-        completedAt: COMPLETED_STATUSES.includes(status) ? () => 'now()' : null,
-      })
-      .where('id = :id', { id })
-      .andWhere('status IN (:...from)', { from: statusesLeadingTo(status) })
-      .execute();
-
-    return result.affected === 1;
+    return transitionSubmission(manager, id, status, outcome);
   }
 
   findAll(learnerReference: string, query: GetSubmissionsDto) {

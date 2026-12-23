@@ -136,103 +136,111 @@ export class ContestParticipationService {
     });
   }
 
-  submit(
+  async submit(
     learnerReference: string,
     contestId: string,
     dto: CreateContestSubmissionDto,
   ) {
-    return this.contestRepo.manager.transaction(async (manager) => {
-      const contest = await findOneOrFail(
-        manager.getRepository(ContestEntity),
-        { where: { id: contestId } },
-        'Contest',
-      );
-      const now = new Date();
-
-      if (contest.status !== ContestStatus.ACTIVE || now < contest.startAt) {
-        throw new BadRequestException(
-          'This contest is not accepting submissions',
+    const contestSubmission = await this.contestRepo.manager.transaction(
+      async (manager) => {
+        const contest = await findOneOrFail(
+          manager.getRepository(ContestEntity),
+          { where: { id: contestId } },
+          'Contest',
         );
-      }
+        const now = new Date();
 
-      const participant = await this.findCompetingParticipant(
-        manager,
-        contestId,
-        learnerReference,
-        true,
-      );
+        if (contest.status !== ContestStatus.ACTIVE || now < contest.startAt) {
+          throw new BadRequestException(
+            'This contest is not accepting submissions',
+          );
+        }
 
-      const contestExercise = await findOneOrFail(
-        manager.getRepository(ContestExerciseEntity),
-        { where: { id: dto.contestExerciseId, contestId } },
-        'Contest exercise',
-      );
-
-      if (participant.status === ContestParticipantStatus.REGISTERED) {
-        participant.status = ContestParticipantStatus.ACTIVE;
-        await manager.save(participant);
-      }
-
-      const isLate = now > participant.deadlineAt;
-
-      if (
-        isLate &&
-        contest.lateSubmissionPolicy === LateSubmissionPolicy.REJECT
-      ) {
-        throw new BadRequestException('Your contest time is over');
-      }
-
-      const attempts = await manager.countBy(ContestSubmissionEntity, {
-        contestParticipantId: participant.id,
-        contestExerciseId: contestExercise.id,
-      });
-
-      if (contest.submissionLimit && attempts >= contest.submissionLimit) {
-        throw new BadRequestException(
-          'You have reached the submission limit for this exercise',
-        );
-      }
-
-      const submission = await this.submissionsService.submit(
-        manager,
-        learnerReference,
-        contestExercise.exerciseId,
-        dto.sourceSnapshot,
-        {
-          context: SubmissionContext.CONTEST,
-          exerciseLanguageId: dto.exerciseLanguageId,
-        },
-      );
-
-      const contestSubmission = await manager.save(
-        manager.create(ContestSubmissionEntity, {
+        const participant = await this.findCompetingParticipant(
+          manager,
           contestId,
-          contestExerciseId: contestExercise.id,
+          learnerReference,
+          true,
+        );
+
+        const contestExercise = await findOneOrFail(
+          manager.getRepository(ContestExerciseEntity),
+          { where: { id: dto.contestExerciseId, contestId } },
+          'Contest exercise',
+        );
+
+        if (participant.status === ContestParticipantStatus.REGISTERED) {
+          participant.status = ContestParticipantStatus.ACTIVE;
+          await manager.save(participant);
+        }
+
+        const isLate = now > participant.deadlineAt;
+
+        if (
+          isLate &&
+          contest.lateSubmissionPolicy === LateSubmissionPolicy.REJECT
+        ) {
+          throw new BadRequestException('Your contest time is over');
+        }
+
+        const attempts = await manager.countBy(ContestSubmissionEntity, {
           contestParticipantId: participant.id,
-          submissionId: submission.id,
-          attemptNumber: attempts + 1,
-          submittedAt: submission.submittedAt,
-          isLate,
-          status: isLate
-            ? ContestSubmissionStatus.UNSCORED
-            : ContestSubmissionStatus.PENDING,
-        }),
-      );
-
-      await this.recordEvent(
-        manager,
-        contestId,
-        ContestEventType.SUBMISSION_RECEIVED,
-        {
-          participantId: participant.id,
           contestExerciseId: contestExercise.id,
-          submissionId: submission.id,
-          isLate,
-        },
-      );
+        });
 
-      return contestSubmission;
-    });
+        if (contest.submissionLimit && attempts >= contest.submissionLimit) {
+          throw new BadRequestException(
+            'You have reached the submission limit for this exercise',
+          );
+        }
+
+        const submission = await this.submissionsService.submit(
+          manager,
+          learnerReference,
+          contestExercise.exerciseId,
+          dto.sourceSnapshot,
+          {
+            context: SubmissionContext.CONTEST,
+            exerciseLanguageId: dto.exerciseLanguageId,
+          },
+        );
+
+        const contestSubmission = await manager.save(
+          manager.create(ContestSubmissionEntity, {
+            contestId,
+            contestExerciseId: contestExercise.id,
+            contestParticipantId: participant.id,
+            submissionId: submission.id,
+            attemptNumber: attempts + 1,
+            submittedAt: submission.submittedAt,
+            isLate,
+            status: isLate
+              ? ContestSubmissionStatus.UNSCORED
+              : ContestSubmissionStatus.PENDING,
+          }),
+        );
+
+        await this.recordEvent(
+          manager,
+          contestId,
+          ContestEventType.SUBMISSION_RECEIVED,
+          {
+            participantId: participant.id,
+            contestExerciseId: contestExercise.id,
+            submissionId: submission.id,
+            isLate,
+          },
+        );
+
+        return contestSubmission;
+      },
+    );
+
+    await this.submissionsService.dispatchExecution(
+      contestSubmission.submissionId,
+    );
+
+    return contestSubmission;
   }
 
   findSubmissions(
