@@ -25,7 +25,7 @@ yarn start:worker                  # in another terminal: runs submitted code (n
 
 Database credentials are chosen by `NODE_ENV`: `development` reads `DB_*_DEV`, `test` reads `DB_*_TEST`, and `staging` and `production` read `DB_*`. Set `ENABLE_REPLICA=1` to send reads to the `DB_*_REPLICA` database, and `CHECK_SSL=1` to connect over SSL.
 
-To run the API in Docker as well, use `docker compose --profile api up`.
+To run the API in Docker as well, use `docker compose --profile api up`. A one-off `migrate` service applies pending migrations first, and the API starts only if they succeed (`docker compose logs migrate` shows why one failed). To migrate without starting the API, run `docker compose run --rm migrate`.
 
 RabbitMQ's management UI is at `http://localhost:15672` (user and password `sixcode`).
 
