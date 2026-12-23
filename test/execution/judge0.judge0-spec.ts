@@ -1,0 +1,142 @@
+import { ConfigService } from '@nestjs/config';
+
+import {
+  CompilationStatus,
+  ExecutionRunStatus,
+} from '@/common/constants.common';
+import type { ExecutionSettings } from '@/database/models/execution.models';
+import type { SourceFile } from '@/database/models/submissions.models';
+import { buildExecutionRequest } from '@/modules/execution/execution-request';
+import { Judge0Adapter } from '@/modules/execution/judge0/judge0.adapter';
+import { Judge0Client } from '@/modules/execution/judge0/judge0.client';
+import { loadJudge0Settings } from '@/modules/execution/judge0/judge0.config';
+import { runExecution } from '@/modules/execution/run-execution';
+import { executionSettings } from '../support/execution';
+
+const settings = loadJudge0Settings(
+  new ConfigService({
+    JUDGE0_URL: process.env.JUDGE0_URL,
+    JUDGE0_AUTH_HEADER: process.env.JUDGE0_AUTH_HEADER,
+    JUDGE0_AUTH_TOKEN: process.env.JUDGE0_AUTH_TOKEN ?? 'judge0-dev-token',
+  }),
+);
+const adapter = new Judge0Adapter(
+  new Judge0Client(settings),
+  settings.languageCacheMs,
+);
+
+async function run(
+  files: SourceFile[],
+  overrides: Partial<ExecutionSettings> = {},
+  stdin: string | null = null,
+) {
+  const request = buildExecutionRequest(
+    'live',
+    executionSettings({ memoryLimit: 500, ...overrides }),
+    files,
+    stdin,
+  );
+  const { result } = await runExecution(adapter, request, {
+    deadlineMs: 120_000,
+    pollIntervalMs: 1000,
+  });
+
+  return result;
+}
+
+const python = (content: string) => [{ path: 'main.py', content }];
+const cpp = { providerLanguageKey: '54', entryPoint: 'main.cpp' };
+
+describe('Judge0 (live)', () => {
+  it('runs a Python program with input', async () => {
+    await expect(
+      run(python('print(input()[::-1])'), {}, 'hello'),
+    ).resolves.toMatchObject({
+      status: ExecutionRunStatus.COMPLETED,
+      compilation: CompilationStatus.NOT_REQUIRED,
+      stdout: 'olleh\n',
+      exitCode: 0,
+    });
+  });
+
+  it('reports a runtime error with its traceback', async () => {
+    const result = await run(python('print(1 / 0)'));
+
+    expect(result.status).toBe(ExecutionRunStatus.RUNTIME_ERROR);
+    expect(result.stderr).toContain('ZeroDivisionError');
+  });
+
+  it('stops a program that runs past the time limit', async () => {
+    await expect(
+      run(python('while True:\n    pass'), { timeLimit: 1000 }),
+    ).resolves.toMatchObject({
+      status: ExecutionRunStatus.TIME_LIMIT_EXCEEDED,
+    });
+  });
+
+  it('compiles C++ and reports compiler errors', async () => {
+    await expect(
+      run(
+        [
+          {
+            path: 'main.cpp',
+            content: '#include <iostream>\nint main() { std::cout << 6 * 7; }',
+          },
+        ],
+        cpp,
+      ),
+    ).resolves.toMatchObject({
+      status: ExecutionRunStatus.COMPLETED,
+      compilation: CompilationStatus.SUCCEEDED,
+      stdout: '42',
+    });
+
+    const broken = await run(
+      [{ path: 'main.cpp', content: 'int main() { return x; }' }],
+      cpp,
+    );
+    expect(broken).toMatchObject({
+      status: ExecutionRunStatus.COMPILATION_ERROR,
+      compilation: CompilationStatus.FAILED,
+    });
+    expect(broken.compileOutput).toContain('x');
+  });
+
+  it('runs a multi-file project from its entry point', async () => {
+    await expect(
+      run([
+        {
+          path: 'main.py',
+          content: 'from helpers import greet\nprint(greet())',
+        },
+        { path: 'helpers.py', content: 'def greet():\n    return "hi"' },
+      ]),
+    ).resolves.toMatchObject({
+      status: ExecutionRunStatus.COMPLETED,
+      stdout: 'hi\n',
+    });
+  });
+
+  it('runs a scripted project with its environment', async () => {
+    await expect(
+      run(
+        [
+          {
+            path: 'main.sh',
+            content: 'echo "$GREETING from $(cat data/name.txt)"',
+          },
+          { path: 'data/name.txt', content: 'judge0' },
+        ],
+        {
+          providerLanguageKey: '89',
+          entryPoint: null,
+          runCommand: 'bash main.sh',
+          environment: { GREETING: "it's" },
+        },
+      ),
+    ).resolves.toMatchObject({
+      status: ExecutionRunStatus.COMPLETED,
+      stdout: "it's from judge0\n",
+    });
+  });
+});

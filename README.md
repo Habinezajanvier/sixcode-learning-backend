@@ -26,6 +26,18 @@ Database credentials are chosen by `NODE_ENV`: `development` reads `DB_*_DEV`, `
 
 To run the API in Docker as well, use `docker compose --profile api up`.
 
+### Judge0
+
+Code execution uses Judge0 CE 1.13.1. To run it locally:
+
+```bash
+docker compose --profile judge0 up -d judge0-server judge0-workers
+curl -H 'X-Auth-Token: judge0-dev-token' http://localhost:2358/about
+yarn test:judge0            # runs real programs through the adapter
+```
+
+Judge0's settings live in `docker/judge0/judge0.conf`. They are for development only, so change its passwords and `AUTHN_TOKEN` (and `JUDGE0_AUTH_TOKEN` to match) anywhere else. Judge0 1.13.1 sandboxes with cgroup v1. Docker Desktop and current Linux hosts use cgroup v2, so the config enforces time and memory limits per process instead. Its image is x86-only: on Apple Silicon it runs under emulation, which needs about 400 MB of address space. Programs given a lower memory limit fail with a `rosetta error`, so use profiles with at least 400 MB locally, and run real workloads on an x86-64 Linux host.
+
 ## Project structure
 
 ```
@@ -109,6 +121,7 @@ The schema follows the initial ERD, with these changes:
 - **Grading is final.** An accepted or rejected submission cannot be graded again; corrections go through `score_adjustments`.
 - **Execution tracking.** An `execution_jobs` row is one attempt at running a submission; at most one job per submission is queued or running. `execution_runs` stores one normalised result per test case.
 - **Execution providers.** Code runs through an `ExecutionProviderAdapter` (`src/modules/execution`), which submits a run, reports its state, returns its result and, where the engine supports it, cancels it. Adapters return a platform-owned result; provider request and response types stay inside the adapter. `buildExecutionRequest` rejects invalid submissions (unsafe paths, a missing entry point, oversized source) before anything runs. `finalizeResult` truncates output and enforces the time, memory and output limits, whatever the provider reports, and `learnerExecutionResult` drops provider references and error details. `ExecutionProviderError` marks provider outages, rate limits and timeouts as retryable, so they are never graded as wrong answers.
+- **Judge0.** The Judge0 adapter (`src/modules/execution/judge0`) talks to Judge0 CE over HTTP, configured by the `JUDGE0_*` variables. A profile's `provider_language_key` is the Judge0 language id, checked against Judge0 (and cached) before submitting. A single-file program is sent as the source; in a multi-file project the entry point is the source and the other files go in an archive. A profile with a `run_command` (normally Judge0's "Multi-file program" language) sends every file plus generated `run` and `compile` scripts, which also export the profile's environment variables. Judge0 verdicts map onto the platform's run statuses; a Judge0 internal error is a retryable engine failure, never a wrong answer.
 - `json` columns are `jsonb`.
 - `contest_exercise_scores` also has `created_at`.
 - Delete rules:
@@ -127,6 +140,7 @@ Not built yet: the execution worker, which will consume `execution_jobs` and pro
 | `yarn lint` / `yarn format` | ESLint (with fixes) / Prettier |
 | `yarn test` | Unit tests |
 | `yarn test:integration` | Integration tests against the `DB_*_TEST` database (its schema is dropped and rebuilt); needs Node 24.9 or newer. `test/migrations/` checks each migration against data in the shape before it; the other suites run on the latest schema |
+| `yarn test:judge0` | Runs programs on the Judge0 at `JUDGE0_URL` through the adapter (start it first; see Judge0 above) |
 | `yarn db:create` | Create the configured database if it does not exist |
 | `yarn migration:generate` | Generate a migration from entity changes |
 | `yarn migration:run` / `yarn migration:revert` | Apply or roll back migrations (`:prod` variants run from `dist/`) |

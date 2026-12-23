@@ -49,6 +49,7 @@ describe('ExecutionProviderError', () => {
     [ProviderErrorKind.UNAVAILABLE, true],
     [ProviderErrorKind.RATE_LIMITED, true],
     [ProviderErrorKind.TIMEOUT, true],
+    [ProviderErrorKind.ENGINE_FAILURE, true],
     [ProviderErrorKind.NOT_FOUND, false],
     [ProviderErrorKind.REJECTED, false],
     [ProviderErrorKind.UNSUPPORTED, false],
