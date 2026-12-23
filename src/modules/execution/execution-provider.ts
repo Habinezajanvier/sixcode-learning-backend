@@ -50,4 +50,5 @@ export interface ExecutionProviderAdapter {
   status(handle: ExecutionHandle): Promise<ExecutionState>;
   result(handle: ExecutionHandle): Promise<ProviderExecutionResult | null>;
   cancel?(handle: ExecutionHandle): Promise<void>;
+  discard?(handle: ExecutionHandle): Promise<void>;
 }

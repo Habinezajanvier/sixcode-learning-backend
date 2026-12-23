@@ -1,0 +1,133 @@
+import { randomUUID } from 'crypto';
+import amqplib, { type Channel, type ChannelModel } from 'amqplib';
+
+import { InvalidMessageError } from '@/modules/execution/execution-messages';
+import {
+  deadLetterQueue,
+  RabbitMqService,
+} from '@/modules/messaging/rabbitmq.service';
+
+const url =
+  process.env.RABBITMQ_URL_TEST ?? 'amqp://sixcode:sixcode@localhost:5672';
+
+async function until<T>(
+  read: () => Promise<T | undefined> | T | undefined,
+  timeoutMs = 15_000,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    const value = await read();
+    if (value !== undefined) return value;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+
+  throw new Error('Timed out waiting for RabbitMQ');
+}
+
+jest.setTimeout(30_000);
+
+describe('RabbitMQ messaging', () => {
+  const queue = `test.${randomUUID()}`;
+  let service: RabbitMqService;
+  let connection: ChannelModel;
+  let inspector: Channel;
+
+  const take = (name: string) =>
+    until(
+      async () => (await inspector.get(name, { noAck: true })) || undefined,
+    );
+
+  const kinds = (bodies: unknown[], kind: string) =>
+    bodies.filter((body) => (body as { kind: string }).kind === kind).length;
+
+  beforeAll(async () => {
+    service = new RabbitMqService(
+      {
+        url,
+        prefetch: 1,
+        deliveryLimit: 2,
+        publishTimeoutMs: 5000,
+        heartbeatSeconds: 30,
+      },
+      [queue],
+    );
+    await service.waitForConnect();
+    connection = await amqplib.connect(url);
+    inspector = await connection.createChannel();
+  });
+
+  afterAll(async () => {
+    await service?.onModuleDestroy();
+    await inspector?.deleteQueue(queue);
+    await inspector?.deleteQueue(deadLetterQueue(queue));
+    await connection?.close();
+  });
+
+  it('declares a durable quorum queue with a dead-letter queue', async () => {
+    await expect(inspector.checkQueue(queue)).resolves.toMatchObject({ queue });
+    await expect(
+      inspector.checkQueue(deadLetterQueue(queue)),
+    ).resolves.toMatchObject({ queue: deadLetterQueue(queue) });
+  });
+
+  it('publishes persistent JSON messages with their ids', async () => {
+    await service.publish(
+      queue,
+      { hello: 'world' },
+      { messageId: 'm-1', correlationId: 'c-1' },
+    );
+
+    const message = await take(queue);
+
+    expect(JSON.parse(message.content.toString())).toEqual({ hello: 'world' });
+    expect(message.properties).toMatchObject({
+      messageId: 'm-1',
+      correlationId: 'c-1',
+      deliveryMode: 2,
+      contentType: 'application/json',
+    });
+  });
+
+  it('acknowledges handled messages, redelivers failures and dead-letters them past the limit', async () => {
+    const seen: unknown[] = [];
+
+    await service.consume(queue, (body) => {
+      seen.push(body);
+      const { kind } = body as { kind: string };
+      if (kind === 'invalid') {
+        return Promise.reject(new InvalidMessageError(['bad']));
+      }
+      if (kind === 'flaky') return Promise.reject(new Error('database down'));
+      return Promise.resolve();
+    });
+
+    await service.publish(queue, { kind: 'ok' }, { messageId: 'ok' });
+    await service.publish(queue, { kind: 'invalid' }, { messageId: 'invalid' });
+    await service.publish(queue, { kind: 'flaky' }, { messageId: 'flaky' });
+
+    const dead: string[] = [];
+    await until(async () => {
+      const message = await inspector.get(deadLetterQueue(queue), {
+        noAck: true,
+      });
+      if (message) dead.push(String(message.properties.messageId));
+      return dead.length >= 2 ? true : undefined;
+    });
+
+    expect(dead.sort()).toEqual(['flaky', 'invalid']);
+    expect(kinds(seen, 'ok')).toBe(1);
+    expect(kinds(seen, 'invalid')).toBe(1);
+    expect(kinds(seen, 'flaky')).toBe(2);
+  });
+
+  it('dead-letters a message that is not JSON', async () => {
+    inspector.sendToQueue(queue, Buffer.from('not json'), {
+      messageId: 'garbage',
+    });
+
+    const message = await take(deadLetterQueue(queue));
+
+    expect(message.properties.messageId).toBe('garbage');
+  });
+});

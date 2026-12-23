@@ -14,6 +14,7 @@ import {
   ContestSubmissionEntity,
 } from '@/database/models/contests.models';
 import { CourseEntity } from '@/database/models/courses.models';
+import { ExecutionJobEntity } from '@/database/models/execution.models';
 import {
   ExerciseEntity,
   ExerciseFileEntity,
@@ -28,6 +29,10 @@ import {
 } from '@/database/models/progress.models';
 import { SubmissionEntity } from '@/database/models/submissions.models';
 import { AssessmentProfilesService } from '@/modules/assessment-profiles/assessment-profiles.service';
+import type { ExecutionJobSettings } from '@/modules/execution-jobs/execution-jobs.config';
+import { ExecutionJobsService } from '@/modules/execution-jobs/execution-jobs.service';
+import type { MessageBus } from '@/modules/messaging/message-bus';
+import { InMemoryMessageBus } from './message-bus';
 import { ContestParticipationService } from '@/modules/contests/contest-participation.service';
 import { ContestsService } from '@/modules/contests/contests.service';
 import { ExercisesService } from '@/modules/exercises/exercises.service';
@@ -53,12 +58,30 @@ export function progressService(db: DataSource) {
   );
 }
 
-export function submissionsService(db: DataSource) {
+export function executionJobsService(
+  db: DataSource,
+  bus: MessageBus = new InMemoryMessageBus(),
+  settings: Partial<ExecutionJobSettings> = {},
+) {
+  return new ExecutionJobsService(db.getRepository(ExecutionJobEntity), bus, {
+    redispatchAfterMs: 1_800_000,
+    retryBaseDelayMs: 15_000,
+    maxLeaseMs: 7_200_000,
+    sweepBatchSize: 50,
+    ...settings,
+  });
+}
+
+export function submissionsService(
+  db: DataSource,
+  bus: MessageBus = new InMemoryMessageBus(),
+) {
   return new SubmissionsService(
     db.getRepository(SubmissionEntity),
     db.getRepository(ExerciseEntity),
     progressService(db),
     assessmentProfilesService(db),
+    executionJobsService(db, bus),
   );
 }
 

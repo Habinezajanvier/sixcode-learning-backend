@@ -12,10 +12,11 @@ Requirements: Node 22 or newer, Yarn 1, and PostgreSQL 16 or newer (or Docker).
 yarn install
 cp .env.example .env
 
-docker compose up -d db     # or point the DB_*_DEV variables at your own Postgres
+docker compose up -d db rabbitmq   # or point DB_*_DEV and RABBITMQ_URL at your own services
 yarn db:create
 yarn migration:run
 yarn start:dev
+yarn start:worker                  # in another terminal: runs submitted code (needs Judge0, below)
 ```
 
 - API: `http://localhost:3000/api/v1`
@@ -26,6 +27,8 @@ Database credentials are chosen by `NODE_ENV`: `development` reads `DB_*_DEV`, `
 
 To run the API in Docker as well, use `docker compose --profile api up`.
 
+RabbitMQ's management UI is at `http://localhost:15672` (user and password `sixcode`).
+
 ### Judge0
 
 Code execution uses Judge0 CE 1.13.1. To run it locally:
@@ -33,8 +36,10 @@ Code execution uses Judge0 CE 1.13.1. To run it locally:
 ```bash
 docker compose --profile judge0 up -d judge0-server judge0-workers
 curl -H 'X-Auth-Token: judge0-dev-token' http://localhost:2358/about
-yarn test:judge0            # runs real programs through the adapter
+yarn test:judge0            # runs real programs through the adapter and the full pipeline
 ```
+
+The profile also starts `judge0-purge`, which deletes Judge0 submissions older than `JUDGE0_RETENTION_DAYS` (7 by default) every hour. Run one pass by hand with `docker compose --profile judge0 run --rm judge0-purge --once`.
 
 Judge0's settings live in `docker/judge0/judge0.conf`. They are for development only, so change its passwords and `AUTHN_TOKEN` (and `JUDGE0_AUTH_TOKEN` to match) anywhere else. Judge0 1.13.1 sandboxes with cgroup v1. Docker Desktop and current Linux hosts use cgroup v2, so the config enforces time and memory limits per process instead. Its image is x86-only: on Apple Silicon it runs under emulation, which needs about 400 MB of address space. Programs given a lower memory limit fail with a `rosetta error`, so use profiles with at least 400 MB locally, and run real workloads on an x86-64 Linux host.
 
@@ -120,6 +125,20 @@ The schema follows the initial ERD, with these changes:
 - **Contests.** The client sets when a contest starts and ends. Each participant's clock starts at the contest start, or when they register if that is later. An optional `duration_minutes` makes their `deadline_at` the clock start plus the duration, never later than the contest end; without it the deadline is the contest end. Rescheduling a contest moves its participants' clocks, and leaving and registering again keeps the original clock. A private contest has an `invite_code`, shared as a link (`GET /contests/invitations/:code`), which academy users can rotate to retire the old link; learners register with it. A contest can limit submissions per exercise and choose its late-submission policy: `accept_unscored` (the default) records late submissions without scoring them, `reject` refuses them. Each contest exercise can pin an assessment profile version. Contest submissions are numbered per participant and exercise. Best exercise scores record when they were achieved, and results record `last_improved_at`, which breaks ties in favour of whoever reached the score first.
 - **Grading is final.** An accepted or rejected submission cannot be graded again; corrections go through `score_adjustments`.
 - **Execution tracking.** An `execution_jobs` row is one attempt at running a submission; at most one job per submission is queued or running. `execution_runs` stores one normalised result per test case.
+- **Execution jobs.** Untrusted code never runs in the API process:
+  - Submitting creates the first job and moves the submission to `queued` in the same transaction. The job is published to the `execution.jobs` RabbitMQ queue after the commit.
+  - A worker (`src/worker.ts`, `yarn start:worker`) takes the job, runs each test case through the provider, and reports `started`, then `completed` or `failed`, on `execution.results`. Workers never touch the database.
+  - The API applies each result once:
+    - It locks the job and ignores results for another attempt or a finished job.
+    - A completed job stores its runs and moves the submission to `executed`.
+    - A retryable failure (provider outage, timeout, worker crash) creates the next attempt after an exponential backoff (`EXECUTION_RETRY_DELAY_SECONDS`, doubling, at most 10 minutes), up to the profile's `max_retries`.
+    - Anything else marks the submission `failed`. Infrastructure failures are never graded.
+  - A sweep runs every 30 seconds:
+    - It times out running jobs whose worker lease expired, and retries them.
+    - It publishes queued jobs that are due but were never sent.
+    - It sends a queued job again if nothing picked it up within `EXECUTION_REDISPATCH_AFTER_SECONDS`.
+  - Queues are durable quorum queues. A message is tried at most `RABBITMQ_DELIVERY_LIMIT` times, then moved to `<queue>.dead`; an invalid message goes there at once.
+  - Once a result is saved, the API publishes on `execution.cleanup`, and a worker deletes the runs from Judge0. This needs `JUDGE0_AUTHZ_TOKEN`, matching Judge0's `AUTHZ_TOKEN`. Anything left behind is removed by the 7-day purge.
 - **Execution providers.** Code runs through an `ExecutionProviderAdapter` (`src/modules/execution`), which submits a run, reports its state, returns its result and, where the engine supports it, cancels it. Adapters return a platform-owned result; provider request and response types stay inside the adapter. `buildExecutionRequest` rejects invalid submissions (unsafe paths, a missing entry point, oversized source) before anything runs. `finalizeResult` truncates output and enforces the time, memory and output limits, whatever the provider reports, and `learnerExecutionResult` drops provider references and error details. `ExecutionProviderError` marks provider outages, rate limits and timeouts as retryable, so they are never graded as wrong answers.
 - **Judge0.** The Judge0 adapter (`src/modules/execution/judge0`) talks to Judge0 CE over HTTP, configured by the `JUDGE0_*` variables. A profile's `provider_language_key` is the Judge0 language id, checked against Judge0 (and cached) before submitting. A single-file program is sent as the source; in a multi-file project the entry point is the source and the other files go in an archive. A profile with a `run_command` (normally Judge0's "Multi-file program" language) sends every file plus generated `run` and `compile` scripts, which also export the profile's environment variables. Judge0 verdicts map onto the platform's run statuses; a Judge0 internal error is a retryable engine failure, never a wrong answer.
 - `json` columns are `jsonb`.
@@ -129,18 +148,19 @@ The schema follows the initial ERD, with these changes:
   - An exercise that has submissions, or that is used in a contest, cannot be deleted, so learner history is kept.
   - An execution or assessment profile that an exercise uses cannot be deleted.
 
-Not built yet: the execution worker, which will consume `execution_jobs` and produce `execution_runs`; assessment grading, which will write `assessment_results` and mark exercises as passed; and contest scoring and finalisation.
+Not built yet: assessment grading, which will write `assessment_results` and mark exercises as passed; and contest scoring and finalisation.
 
 ## Scripts
 
 | Script | Purpose |
 |---|---|
 | `yarn start:dev` | Run with watch mode |
+| `yarn start:worker` / `yarn start:worker:prod` | Run the execution worker (watch mode / from `dist/`) |
 | `yarn build` / `yarn start:prod` | Compile to `dist/` and run it |
 | `yarn lint` / `yarn format` | ESLint (with fixes) / Prettier |
 | `yarn test` | Unit tests |
-| `yarn test:integration` | Integration tests against the `DB_*_TEST` database (its schema is dropped and rebuilt); needs Node 24.9 or newer. `test/migrations/` checks each migration against data in the shape before it; the other suites run on the latest schema |
-| `yarn test:judge0` | Runs programs on the Judge0 at `JUDGE0_URL` through the adapter (start it first; see Judge0 above) |
+| `yarn test:integration` | Integration tests against the `DB_*_TEST` database (its schema is dropped and rebuilt); needs Node 24.9 or newer. `test/migrations/` checks each migration against data in the shape before it; the other suites run on the latest schema. The messaging suite also needs RabbitMQ at `RABBITMQ_URL_TEST` (default `amqp://sixcode:sixcode@localhost:5672`) |
+| `yarn test:judge0` | Runs programs on the Judge0 at `JUDGE0_URL` through the adapter, then a submission through RabbitMQ, a worker and Judge0 into the `DB_*_TEST` database, in the `sixcode-pipeline-test` vhost (start Judge0 and RabbitMQ first) |
 | `yarn db:create` | Create the configured database if it does not exist |
 | `yarn migration:generate` | Generate a migration from entity changes |
 | `yarn migration:run` / `yarn migration:revert` | Apply or roll back migrations (`:prod` variants run from `dist/`) |

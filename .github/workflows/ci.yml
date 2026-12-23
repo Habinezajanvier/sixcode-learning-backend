@@ -35,7 +35,20 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+      rabbitmq:
+        image: rabbitmq:4-alpine
+        env:
+          RABBITMQ_DEFAULT_USER: sixcode
+          RABBITMQ_DEFAULT_PASS: sixcode
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
     env:
+      RABBITMQ_URL_TEST: amqp://sixcode:sixcode@localhost:5672
       DB_HOST_TEST: 127.0.0.1
       DB_PORT_TEST: 5432
       DB_USER_TEST: postgres

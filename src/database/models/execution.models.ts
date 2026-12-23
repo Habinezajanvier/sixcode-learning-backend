@@ -10,6 +10,7 @@ import {
 } from 'typeorm';
 
 import {
+  CompilationStatus,
   ExecutionFailureReason,
   ExecutionJobStatus,
   ExecutionMode,
@@ -168,6 +169,7 @@ export class ExecutionProfileEntity extends BaseModel {
 
 @Entity('execution_jobs')
 @Index(['status', 'leaseExpiresAt'])
+@Index(['status', 'availableAt'])
 @Index(['submissionId'], {
   unique: true,
   where: `"status" IN ('queued', 'running')`,
@@ -211,6 +213,16 @@ export class ExecutionJobEntity extends BaseModel {
   @Column({ name: 'lease_expires_at', type: 'timestamptz', nullable: true })
   leaseExpiresAt: Date | null;
 
+  @Column({
+    name: 'available_at',
+    type: 'timestamptz',
+    default: () => 'now()',
+  })
+  availableAt: Date;
+
+  @Column({ name: 'dispatched_at', type: 'timestamptz', nullable: true })
+  dispatchedAt: Date | null;
+
   @Column({ name: 'started_at', type: 'timestamptz', nullable: true })
   startedAt: Date | null;
 
@@ -235,6 +247,7 @@ export class ExecutionJobEntity extends BaseModel {
 @Entity('execution_runs')
 @Index(['executionJobId', 'position'], { unique: true })
 @Check(enumCheck('status', ExecutionRunStatus))
+@Check(enumCheck('compilation_status', CompilationStatus))
 export class ExecutionRunEntity extends ImmutableModel {
   @Column({ name: 'execution_job_id', type: 'uuid' })
   executionJobId: string;
@@ -253,6 +266,17 @@ export class ExecutionRunEntity extends ImmutableModel {
 
   @Column({ type: 'varchar', length: 50 })
   status: ExecutionRunStatus;
+
+  @Column({
+    name: 'compilation_status',
+    type: 'varchar',
+    length: 50,
+    default: CompilationStatus.NOT_REQUIRED,
+  })
+  compilationStatus: CompilationStatus;
+
+  @Column({ name: 'output_truncated', default: false })
+  outputTruncated: boolean;
 
   @Column({ type: 'text', nullable: true })
   stdout: string | null;

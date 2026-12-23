@@ -1,0 +1,395 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { EntityManager, Repository } from 'typeorm';
+
+import {
+  ExecutionFailureReason,
+  ExecutionJobStatus,
+  ExecutionProvider,
+  SubmissionStatus,
+} from '@/common/constants.common';
+import { AssessmentProfileVersionEntity } from '@/database/models/assessment.models';
+import {
+  ExecutionJobEntity,
+  ExecutionRunEntity,
+} from '@/database/models/execution.models';
+import { SubmissionEntity } from '@/database/models/submissions.models';
+import { logger } from '@/utils/logger';
+import {
+  type CompletedRun,
+  type ExecutionCleanupMessage,
+  type ExecutionFailure,
+  type ExecutionJobMessage,
+  type ExecutionResultMessage,
+  MESSAGE_VERSION,
+  parseResultMessage,
+  QUEUES,
+} from '../execution/execution-messages';
+import { MESSAGE_BUS, type MessageBus } from '../messaging/message-bus';
+import { transitionSubmission } from '../submissions/submission-lifecycle';
+import {
+  EXECUTION_JOB_SETTINGS,
+  type ExecutionJobSettings,
+} from './execution-jobs.config';
+import {
+  planRuns,
+  retryDelayMs,
+  submissionFailureReason,
+} from './execution-plan';
+
+const ACTIVE = [ExecutionJobStatus.QUEUED, ExecutionJobStatus.RUNNING];
+
+type CleanupMessage = ExecutionCleanupMessage & { messageId: string };
+
+@Injectable()
+export class ExecutionJobsService {
+  constructor(
+    @InjectRepository(ExecutionJobEntity)
+    private readonly jobRepo: Repository<ExecutionJobEntity>,
+
+    @Inject(MESSAGE_BUS)
+    private readonly bus: MessageBus,
+
+    @Inject(EXECUTION_JOB_SETTINGS)
+    private readonly settings: ExecutionJobSettings,
+  ) {}
+
+  async enqueue(manager: EntityManager, submission: SubmissionEntity) {
+    const job = await manager.save(
+      manager.create(ExecutionJobEntity, {
+        submissionId: submission.id,
+        executionProfileId: submission.executionProfileId!,
+        attempt: 1,
+        idempotencyKey: `${submission.id}:1`,
+      }),
+    );
+
+    await transitionSubmission(manager, submission.id, SubmissionStatus.QUEUED);
+
+    return job;
+  }
+
+  async dispatchPending(submissionId: string) {
+    const job = await this.jobRepo.findOneBy({
+      submissionId,
+      status: ExecutionJobStatus.QUEUED,
+    });
+
+    if (job) await this.dispatch(job).catch(() => undefined);
+  }
+
+  async dispatch(job: ExecutionJobEntity) {
+    try {
+      const message = await this.jobMessage(job);
+
+      await this.bus.publish(QUEUES.JOBS, message, {
+        messageId: job.idempotencyKey,
+        correlationId: job.correlationId,
+      });
+      await this.jobRepo.update(
+        { id: job.id, status: ExecutionJobStatus.QUEUED },
+        { dispatchedAt: () => 'now()' },
+      );
+    } catch (error) {
+      logger.error(error, { jobId: job.id, action: 'dispatch execution job' });
+      throw error;
+    }
+  }
+
+  async handleResult(body: unknown) {
+    const message = parseResultMessage(body);
+
+    const cleanup = await this.jobRepo.manager.transaction(async (manager) => {
+      const job = await manager.findOne(ExecutionJobEntity, {
+        where: { id: message.jobId },
+        lock: { mode: 'pessimistic_write' },
+      });
+
+      if (
+        !job ||
+        job.attempt !== message.attempt ||
+        !ACTIVE.includes(job.status)
+      ) {
+        logger.info('Ignoring a stale execution result', {
+          jobId: message.jobId,
+          attempt: message.attempt,
+          type: message.type,
+        });
+        return null;
+      }
+
+      return this.apply(manager, job, message);
+    });
+
+    if (cleanup) await this.requestCleanup(cleanup);
+  }
+
+  async sweep(now = new Date()) {
+    const expired = await this.jobRepo
+      .createQueryBuilder('job')
+      .select('job.id')
+      .where('job.status = :running', { running: ExecutionJobStatus.RUNNING })
+      .andWhere('job.leaseExpiresAt < :now', { now })
+      .limit(this.settings.sweepBatchSize)
+      .getMany();
+
+    for (const { id } of expired) {
+      await this.jobRepo.manager.transaction(async (manager) => {
+        const job = await manager
+          .createQueryBuilder(ExecutionJobEntity, 'job')
+          .setLock('pessimistic_write')
+          .setOnLocked('skip_locked')
+          .where('job.id = :id', { id })
+          .andWhere('job.status = :running', {
+            running: ExecutionJobStatus.RUNNING,
+          })
+          .andWhere('job.leaseExpiresAt < :now', { now })
+          .getOne();
+
+        if (!job) return;
+
+        await this.fail(manager, job, ExecutionJobStatus.TIMED_OUT, {
+          reason: ExecutionFailureReason.INFRASTRUCTURE_TIMEOUT,
+          retryable: true,
+          message:
+            'The worker did not report a result before its lease expired',
+          details: {},
+        });
+      });
+    }
+
+    const due = await this.jobRepo
+      .createQueryBuilder('job')
+      .where('job.status = :queued', { queued: ExecutionJobStatus.QUEUED })
+      .andWhere('job.availableAt <= :now', { now })
+      .andWhere(
+        '(job.dispatchedAt IS NULL OR job.dispatchedAt < :redispatchBefore)',
+        {
+          redispatchBefore: new Date(
+            now.getTime() - this.settings.redispatchAfterMs,
+          ),
+        },
+      )
+      .orderBy('job.availableAt', 'ASC')
+      .limit(this.settings.sweepBatchSize)
+      .getMany();
+
+    let dispatched = 0;
+    for (const job of due) {
+      await this.dispatch(job).then(
+        () => (dispatched += 1),
+        () => undefined,
+      );
+    }
+
+    return { timedOut: expired.length, dispatched };
+  }
+
+  private async apply(
+    manager: EntityManager,
+    job: ExecutionJobEntity,
+    message: ExecutionResultMessage,
+  ): Promise<CleanupMessage | null> {
+    switch (message.type) {
+      case 'started': {
+        if (job.status !== ExecutionJobStatus.QUEUED) return null;
+
+        const leaseMs = Math.min(message.leaseMs, this.settings.maxLeaseMs);
+        await manager.update(ExecutionJobEntity, job.id, {
+          status: ExecutionJobStatus.RUNNING,
+          startedAt: () => 'now()',
+          leaseExpiresAt: new Date(Date.now() + leaseMs),
+        });
+        await transitionSubmission(
+          manager,
+          job.submissionId,
+          SubmissionStatus.RUNNING,
+        );
+        return null;
+      }
+
+      case 'completed':
+        return this.complete(manager, job, message.runs);
+
+      case 'failed':
+        await this.fail(
+          manager,
+          job,
+          ExecutionJobStatus.FAILED,
+          message.failure,
+        );
+        return null;
+    }
+  }
+
+  private async complete(
+    manager: EntityManager,
+    job: ExecutionJobEntity,
+    runs: CompletedRun[],
+  ): Promise<CleanupMessage | null> {
+    if (runs.length) {
+      await manager
+        .createQueryBuilder()
+        .insert()
+        .into(ExecutionRunEntity)
+        .values(
+          runs.map(({ position, testCaseId, result }) => ({
+            executionJobId: job.id,
+            testCaseId,
+            position,
+            status: result.status,
+            compilationStatus: result.compilation,
+            outputTruncated: result.outputTruncated,
+            stdout: result.stdout,
+            stderr: result.stderr,
+            compileOutput: result.compileOutput,
+            exitCode: result.exitCode,
+            timeMs: result.timeMs,
+            memoryKb: result.memoryKb,
+            providerReference: result.providerReference,
+            errorDetails: result.error ? { ...result.error } : null,
+          })),
+        )
+        .orIgnore()
+        .execute();
+    }
+
+    await manager.update(ExecutionJobEntity, job.id, {
+      status: ExecutionJobStatus.SUCCEEDED,
+      completedAt: () => 'now()',
+      leaseExpiresAt: null,
+    });
+    await transitionSubmission(
+      manager,
+      job.submissionId,
+      SubmissionStatus.RUNNING,
+    );
+    await transitionSubmission(
+      manager,
+      job.submissionId,
+      SubmissionStatus.EXECUTED,
+    );
+
+    const references = runs
+      .map((run) => run.result.providerReference)
+      .filter((reference): reference is string => Boolean(reference));
+    if (!references.length) return null;
+
+    const { provider } = await this.submissionSettings(
+      manager,
+      job.submissionId,
+    );
+
+    return {
+      version: MESSAGE_VERSION,
+      messageId: `${job.idempotencyKey}:cleanup`,
+      provider,
+      references,
+    };
+  }
+
+  private async fail(
+    manager: EntityManager,
+    job: ExecutionJobEntity,
+    status: ExecutionJobStatus,
+    failure: ExecutionFailure,
+  ) {
+    await manager.update(ExecutionJobEntity, job.id, {
+      status,
+      completedAt: () => 'now()',
+      leaseExpiresAt: null,
+      failureReason: failure.reason,
+      errorMessage: failure.message,
+    });
+
+    const { maxRetries } = await this.submissionSettings(
+      manager,
+      job.submissionId,
+    );
+
+    if (failure.retryable && job.attempt <= maxRetries) {
+      const attempt = job.attempt + 1;
+      const delayMs = retryDelayMs(job.attempt, this.settings.retryBaseDelayMs);
+
+      await manager.save(
+        manager.create(ExecutionJobEntity, {
+          submissionId: job.submissionId,
+          executionProfileId: job.executionProfileId,
+          attempt,
+          idempotencyKey: `${job.submissionId}:${attempt}`,
+          availableAt: new Date(Date.now() + delayMs),
+        }),
+      );
+      await transitionSubmission(
+        manager,
+        job.submissionId,
+        SubmissionStatus.QUEUED,
+      );
+      return;
+    }
+
+    await transitionSubmission(
+      manager,
+      job.submissionId,
+      SubmissionStatus.FAILED,
+      { failureReason: submissionFailureReason(failure.reason) },
+    );
+  }
+
+  private async submissionSettings(manager: EntityManager, id: string) {
+    const submission = await manager.findOneOrFail(SubmissionEntity, {
+      where: { id },
+      select: { id: true, executionSettings: true },
+    });
+
+    return {
+      provider:
+        submission.executionSettings?.provider ?? ExecutionProvider.JUDGE0,
+      maxRetries: submission.executionSettings?.maxRetries ?? 0,
+    };
+  }
+
+  private async jobMessage(
+    job: ExecutionJobEntity,
+  ): Promise<ExecutionJobMessage> {
+    const submission = await this.jobRepo.manager.findOneOrFail(
+      SubmissionEntity,
+      {
+        where: { id: job.submissionId },
+        select: {
+          id: true,
+          sourceSnapshot: true,
+          executionSettings: true,
+          assessmentProfileVersionId: true,
+        },
+      },
+    );
+    const version = submission.assessmentProfileVersionId
+      ? await this.jobRepo.manager.findOneBy(AssessmentProfileVersionEntity, {
+          id: submission.assessmentProfileVersionId,
+        })
+      : null;
+
+    return {
+      version: MESSAGE_VERSION,
+      jobId: job.id,
+      submissionId: submission.id,
+      attempt: job.attempt,
+      correlationId: job.correlationId,
+      settings: submission.executionSettings!,
+      files: submission.sourceSnapshot,
+      runs: planRuns(version?.snapshot ?? null),
+    };
+  }
+
+  private async requestCleanup({ messageId, ...message }: CleanupMessage) {
+    await this.bus
+      .publish(QUEUES.CLEANUP, message, { messageId })
+      .catch((error: unknown) =>
+        logger.warn('Could not request provider cleanup', {
+          messageId,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      );
+  }
+}

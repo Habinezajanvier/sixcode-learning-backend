@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { ExerciseEntity } from '@/database/models/exercises.models';
 import { SubmissionEntity } from '@/database/models/submissions.models';
 import { AssessmentProfilesModule } from '../assessment-profiles/assessment-profiles.module';
+import { ExecutionJobsModule } from '../execution-jobs/execution-jobs.module';
 import { ProgressModule } from '../progress/progress.module';
 import { SubmissionsController } from './submissions.controller';
 import { SubmissionsService } from './submissions.service';
@@ -13,6 +14,7 @@ import { SubmissionsService } from './submissions.service';
     TypeOrmModule.forFeature([SubmissionEntity, ExerciseEntity]),
     ProgressModule,
     AssessmentProfilesModule,
+    ExecutionJobsModule,
   ],
   controllers: [SubmissionsController],
   providers: [SubmissionsService],

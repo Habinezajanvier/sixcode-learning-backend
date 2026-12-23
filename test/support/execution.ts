@@ -66,22 +66,32 @@ export class FakeExecutionProvider implements ExecutionProviderAdapter {
   readonly name: ExecutionProvider;
   readonly submitted: ExecutionRequest[] = [];
   readonly cancelled: string[] = [];
+  readonly discarded: string[] = [];
   private polls = 0;
 
   constructor(
     private readonly script: {
       pollsUntilFinished?: number;
       result?: ProviderExecutionResult | null;
+      results?: ProviderExecutionResult[];
+      failOnSubmit?: (request: ExecutionRequest, count: number) => Error | null;
       cancellable?: boolean;
+      discardable?: boolean;
+      failDiscard?: boolean;
       name?: ExecutionProvider;
     } = {},
   ) {
     this.name = script.name ?? ExecutionProvider.JUDGE0;
     if (script.cancellable === false) this.cancel = undefined;
+    if (script.discardable === false) this.discard = undefined;
   }
 
   submit(request: ExecutionRequest): Promise<ExecutionHandle> {
+    const failure = this.script.failOnSubmit?.(request, this.submitted.length);
+    if (failure) return Promise.reject(failure);
+
     this.submitted.push(request);
+    this.polls = 0;
 
     return Promise.resolve({
       provider: this.name,
@@ -98,14 +108,34 @@ export class FakeExecutionProvider implements ExecutionProviderAdapter {
     );
   }
 
-  result(): Promise<ProviderExecutionResult | null> {
+  result(handle: ExecutionHandle): Promise<ProviderExecutionResult | null> {
+    const index = Number(handle.reference.split('-')[1]) - 1;
+    const scripted = this.script.results?.[index];
+    if (scripted) {
+      return Promise.resolve({
+        ...scripted,
+        providerReference: handle.reference,
+      });
+    }
+
     return Promise.resolve(
-      this.script.result === undefined ? providerResult() : this.script.result,
+      this.script.result === undefined
+        ? providerResult({ providerReference: handle.reference })
+        : this.script.result,
     );
   }
 
   cancel?(handle: ExecutionHandle): Promise<void> {
     this.cancelled.push(handle.reference);
+
+    return Promise.resolve();
+  }
+
+  discard?(handle: ExecutionHandle): Promise<void> {
+    if (this.script.failDiscard) {
+      return Promise.reject(new Error('provider unavailable'));
+    }
+    this.discarded.push(handle.reference);
 
     return Promise.resolve();
   }

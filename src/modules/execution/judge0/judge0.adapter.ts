@@ -23,6 +23,7 @@ const RESULT_FIELDS =
 
 export class Judge0Adapter implements ExecutionProviderAdapter {
   readonly name = JUDGE0;
+  readonly discard?: (handle: ExecutionHandle) => Promise<void>;
   private readonly languages = new Map<
     number,
     { language: Judge0Language; expiresAt: number }
@@ -32,7 +33,9 @@ export class Judge0Adapter implements ExecutionProviderAdapter {
     private readonly client: Judge0Client,
     private readonly languageCacheMs: number,
     private readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    if (client.canDelete) this.discard = (handle) => this.delete(handle);
+  }
 
   async submit(request: ExecutionRequest): Promise<ExecutionHandle> {
     const language = await this.language(
@@ -101,6 +104,22 @@ export class Judge0Adapter implements ExecutionProviderAdapter {
         ? { code: `judge0_status_${id}`, message: decode(submission.message)! }
         : null,
     };
+  }
+
+  private async delete(handle: ExecutionHandle) {
+    await this.client
+      .delete(
+        `/submissions/${encodeURIComponent(handle.reference)}?fields=token`,
+      )
+      .catch((error: unknown) => {
+        if (
+          error instanceof ExecutionProviderError &&
+          error.kind === ProviderErrorKind.NOT_FOUND
+        ) {
+          return;
+        }
+        throw error;
+      });
   }
 
   private fetch(handle: ExecutionHandle, fields: string) {

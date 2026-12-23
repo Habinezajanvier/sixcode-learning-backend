@@ -31,6 +31,7 @@ class FakeJudge0 {
   created: unknown[] = [];
   requests: string[] = [];
   createdToken: string | undefined = 'tok-1';
+  deleted: string[] = [];
 
   fetch = (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input);
@@ -40,6 +41,14 @@ class FakeJudge0 {
     if (language) {
       const found = this.languages[Number(language[1])];
       return Promise.resolve(json(found ? 200 : 404, found ?? {}));
+    }
+
+    if (init?.method === 'DELETE') {
+      const token = url.pathname.split('/').pop()!;
+      if (!this.submissions[token]) return Promise.resolve(json(404, {}));
+      this.deleted.push(token);
+      delete this.submissions[token];
+      return Promise.resolve(json(200, { token }));
     }
 
     if (url.pathname === '/submissions' && init?.method === 'POST') {
@@ -68,15 +77,15 @@ describe('Judge0Adapter', () => {
   let adapter: Judge0Adapter;
   let time: number;
 
-  beforeEach(() => {
-    judge0 = new FakeJudge0();
-    time = 0;
-    adapter = new Judge0Adapter(
+  const build = (authzToken: string | null) =>
+    new Judge0Adapter(
       new Judge0Client(
         {
           baseUrl: 'http://judge0',
           authHeader: 'X-Auth-Token',
           authToken: null,
+          authzHeader: 'X-Auth-User',
+          authzToken,
           requestTimeoutMs: 1000,
           languageCacheMs: 60_000,
         },
@@ -85,6 +94,31 @@ describe('Judge0Adapter', () => {
       60_000,
       () => time,
     );
+
+  beforeEach(() => {
+    judge0 = new FakeJudge0();
+    time = 0;
+    adapter = build('admin');
+  });
+
+  describe('discard', () => {
+    const handle = { provider: ExecutionProvider.JUDGE0, reference: 'tok-1' };
+
+    it('deletes the Judge0 submission', async () => {
+      judge0.submissions['tok-1'] = [{ status: status(3) }];
+
+      await adapter.discard!(handle);
+
+      expect(judge0.deleted).toEqual(['tok-1']);
+    });
+
+    it('treats a submission that is already gone as deleted', async () => {
+      await expect(adapter.discard!(handle)).resolves.toBeUndefined();
+    });
+
+    it('is not offered without the admin token', () => {
+      expect(build(null).discard).toBeUndefined();
+    });
   });
 
   describe('submit', () => {

@@ -21,6 +21,7 @@ import { HealthModule } from './modules/health/health.module';
 import { JobsModule } from './modules/jobs/jobs.module';
 import { LearningPathsModule } from './modules/learning-paths/learning-paths.module';
 import { LessonsModule } from './modules/lessons/lessons.module';
+import { MessagingModule } from './modules/messaging/messaging.module';
 import { ProgressModule } from './modules/progress/progress.module';
 import { SubmissionsModule } from './modules/submissions/submissions.module';
 
@@ -35,6 +36,7 @@ import { SubmissionsModule } from './modules/submissions/submissions.module';
         return dbConnection;
       },
     }),
+    MessagingModule,
     HealthModule,
     AuthModule,
     LearningPathsModule,

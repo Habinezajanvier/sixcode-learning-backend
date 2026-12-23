@@ -19,6 +19,27 @@ export class Judge0Client {
     return this.request<T>(path, { method: 'GET' });
   }
 
+  delete<T>(path: string) {
+    if (!this.settings.authzToken) {
+      return Promise.reject(
+        new ExecutionProviderError(
+          JUDGE0,
+          ProviderErrorKind.UNSUPPORTED,
+          'Deleting Judge0 submissions needs JUDGE0_AUTHZ_TOKEN',
+        ),
+      );
+    }
+
+    return this.request<T>(path, {
+      method: 'DELETE',
+      headers: { [this.settings.authzHeader]: this.settings.authzToken },
+    });
+  }
+
+  get canDelete() {
+    return Boolean(this.settings.authzToken);
+  }
+
   post<T>(path: string, body: unknown) {
     return this.request<T>(path, {
       method: 'POST',

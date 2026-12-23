@@ -16,6 +16,23 @@ services:
       timeout: 5s
       retries: 5
 
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-sixcode}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-sixcode}
+    ports:
+      - ${RABBITMQ_PORT:-5672}:5672
+      - ${RABBITMQ_MANAGEMENT_PORT:-15672}:15672
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ['CMD', 'rabbitmq-diagnostics', '-q', 'ping']
+      interval: 10s
+      timeout: 10s
+      retries: 6
+
   api:
     build: .
     profiles: [api]
@@ -23,10 +40,13 @@ services:
     environment:
       DB_HOST_DEV: db
       DB_PORT_DEV: 5432
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-sixcode}:${RABBITMQ_PASS:-sixcode}@rabbitmq:5672
     ports:
       - ${PORT:-3000}:${PORT:-3000}
     depends_on:
       db:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
 
   judge0-server:
@@ -73,6 +93,20 @@ services:
       timeout: 5s
       retries: 5
 
+  judge0-purge:
+    image: postgres:16-alpine
+    profiles: [judge0]
+    restart: unless-stopped
+    env_file: docker/judge0/judge0.conf
+    environment:
+      JUDGE0_RETENTION_DAYS: ${JUDGE0_RETENTION_DAYS:-7}
+    volumes:
+      - ./docker/judge0/purge.sh:/purge.sh:ro
+    entrypoint: ['sh', '/purge.sh']
+    depends_on:
+      judge0-db:
+        condition: service_healthy
+
   judge0-redis:
     image: redis:7-alpine
     profiles: [judge0]
@@ -87,4 +121,5 @@ services:
 
 volumes:
   db_data:
+  rabbitmq_data:
   judge0_db_data:
