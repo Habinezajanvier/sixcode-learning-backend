@@ -10,7 +10,11 @@ import { ProviderErrorKind } from '../execution-provider.error';
 import { runExecution } from '../run-execution';
 import { Judge0Adapter } from './judge0.adapter';
 import { Judge0Client } from './judge0.client';
-import type { Judge0Language, Judge0Submission } from './judge0.types';
+import type {
+  Judge0ConfigInfo,
+  Judge0Language,
+  Judge0Submission,
+} from './judge0.types';
 
 const b64 = (text: string) => Buffer.from(text).toString('base64');
 
@@ -27,6 +31,14 @@ class FakeJudge0 {
     54: { id: 54, name: 'C++ (GCC 9.2.0)', compile_cmd: 'g++ main.cpp' },
     1: { id: 1, name: 'Old', is_archived: true },
   };
+  config: Judge0ConfigInfo = {
+    max_cpu_time_limit: 15,
+    max_wall_time_limit: 20,
+    max_memory_limit: 512_000,
+    max_max_processes_and_or_threads: 120,
+    max_max_file_size: 4096,
+    allow_enable_network: true,
+  };
   submissions: Record<string, Judge0Submission[]> = {};
   created: unknown[] = [];
   requests: string[] = [];
@@ -36,6 +48,10 @@ class FakeJudge0 {
   fetch = (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input);
     this.requests.push(`${init?.method} ${url.pathname}`);
+
+    if (url.pathname === '/config_info') {
+      return Promise.resolve(json(200, this.config));
+    }
 
     const language = /^\/languages\/(\d+)$/.exec(url.pathname);
     if (language) {
@@ -157,6 +173,40 @@ describe('Judge0Adapter', () => {
         retryable: false,
       });
       expect(judge0.created).toEqual([]);
+    });
+
+    it('refuses limits above the Judge0 maximums without retrying', async () => {
+      await expect(
+        adapter.submit({
+          ...request,
+          settings: executionSettings({ timeout: 60_000, memoryLimit: 1024 }),
+        }),
+      ).rejects.toMatchObject({
+        kind: ProviderErrorKind.REJECTED,
+        retryable: false,
+        message:
+          'Judge0 cannot run with these limits: timeout must be at most 20000 ms on this Judge0; memoryLimit must be at most 500 MB on this Judge0',
+      });
+      expect(judge0.created).toEqual([]);
+    });
+
+    it('reads the Judge0 maximums once while the cache is fresh', async () => {
+      await adapter.submit(request);
+      await adapter.checkLimits(request.settings);
+      time = 60_001;
+      await adapter.submit(request);
+
+      expect(
+        judge0.requests.filter((line) => line === 'GET /config_info'),
+      ).toHaveLength(2);
+    });
+
+    it('rejects a configuration without limits', async () => {
+      judge0.config = {} as Judge0ConfigInfo;
+
+      await expect(adapter.checkLimits(request.settings)).rejects.toMatchObject(
+        { kind: ProviderErrorKind.INVALID_RESPONSE },
+      );
     });
 
     it('rejects a creation response without a token', async () => {

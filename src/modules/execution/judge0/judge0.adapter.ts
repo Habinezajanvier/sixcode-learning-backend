@@ -4,6 +4,7 @@ import {
 } from '@/common/constants.common';
 import type {
   ExecutionHandle,
+  ExecutionLimits,
   ExecutionProviderAdapter,
   ExecutionRequest,
   ProviderExecutionResult,
@@ -13,9 +14,17 @@ import {
   ProviderErrorKind,
 } from '../execution-provider.error';
 import { executionState, JUDGE0_STATUS, runStatus } from './judge0-status';
-import { judge0LanguageId, toJudge0Submission } from './judge0-request';
+import {
+  judge0LanguageId,
+  judge0LimitProblems,
+  toJudge0Submission,
+} from './judge0-request';
 import type { Judge0Client } from './judge0.client';
-import type { Judge0Language, Judge0Submission } from './judge0.types';
+import type {
+  Judge0ConfigInfo,
+  Judge0Language,
+  Judge0Submission,
+} from './judge0.types';
 
 const { JUDGE0 } = ExecutionProvider;
 const RESULT_FIELDS =
@@ -28,6 +37,7 @@ export class Judge0Adapter implements ExecutionProviderAdapter {
     number,
     { language: Judge0Language; expiresAt: number }
   >();
+  private config?: { info: Judge0ConfigInfo; expiresAt: number };
 
   constructor(
     private readonly client: Judge0Client,
@@ -50,6 +60,16 @@ export class Judge0Adapter implements ExecutionProviderAdapter {
       );
     }
 
+    const problems = await this.checkLimits(request.settings);
+    if (problems.length) {
+      throw new ExecutionProviderError(
+        JUDGE0,
+        ProviderErrorKind.REJECTED,
+        `Judge0 cannot run with these limits: ${problems.join('; ')}`,
+        { problems },
+      );
+    }
+
     const created = await this.client.post<Judge0Submission>(
       '/submissions?base64_encoded=true&wait=false',
       toJudge0Submission(request),
@@ -60,6 +80,10 @@ export class Judge0Adapter implements ExecutionProviderAdapter {
     }
 
     return { provider: JUDGE0, reference: created.token };
+  }
+
+  async checkLimits(limits: ExecutionLimits) {
+    return judge0LimitProblems(limits, await this.configInfo());
   }
 
   async status(handle: ExecutionHandle) {
@@ -139,6 +163,25 @@ export class Judge0Adapter implements ExecutionProviderAdapter {
     return language.compile_cmd
       ? CompilationStatus.SUCCEEDED
       : CompilationStatus.NOT_REQUIRED;
+  }
+
+  private async configInfo() {
+    if (this.config && this.config.expiresAt > this.now()) {
+      return this.config.info;
+    }
+
+    const info = await this.client.get<Judge0ConfigInfo>('/config_info');
+    if (
+      typeof info?.max_cpu_time_limit !== 'number' ||
+      typeof info.max_wall_time_limit !== 'number' ||
+      typeof info.max_memory_limit !== 'number'
+    ) {
+      throw invalid('Judge0 returned its configuration without limits');
+    }
+
+    this.config = { info, expiresAt: this.now() + this.languageCacheMs };
+
+    return info;
   }
 
   private async language(id: number) {

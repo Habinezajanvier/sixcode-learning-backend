@@ -8,7 +8,8 @@ import type { ExecutionSettings } from '@/database/models/execution.models';
 import type { SourceFile } from '@/database/models/submissions.models';
 import { executionSettings } from '../../../../test/support/execution';
 import { ProviderErrorKind } from '../execution-provider.error';
-import { toJudge0Submission } from './judge0-request';
+import { judge0LimitProblems, toJudge0Submission } from './judge0-request';
+import type { Judge0ConfigInfo } from './judge0.types';
 
 const main = { path: 'main.py', content: 'import util\nprint(input())' };
 const util = { path: 'lib/util.py', content: 'X = 1' };
@@ -154,5 +155,52 @@ describe('toJudge0Submission', () => {
         { path: 'run', content: 'rm -rf /' },
       ]),
     ).toThrow(expect.objectContaining({ kind: ProviderErrorKind.REJECTED }));
+  });
+});
+
+describe('judge0LimitProblems', () => {
+  const config: Judge0ConfigInfo = {
+    max_cpu_time_limit: 15,
+    max_wall_time_limit: 20,
+    max_memory_limit: 512_000,
+    max_max_processes_and_or_threads: 120,
+    max_max_file_size: 4096,
+    allow_enable_network: false,
+  };
+
+  it('accepts limits within the maximums', () => {
+    expect(
+      judge0LimitProblems(
+        executionSettings({
+          timeLimit: 15_000,
+          timeout: 20_000,
+          memoryLimit: 500,
+          sandbox: { maxProcesses: 120, maxFileSize: 4096 * 1024 },
+        }),
+        config,
+      ),
+    ).toEqual([]);
+  });
+
+  it('lists every limit above the maximums', () => {
+    expect(
+      judge0LimitProblems(
+        executionSettings({
+          timeLimit: 15_001,
+          timeout: 20_001,
+          memoryLimit: 501,
+          networkAccess: NetworkAccess.ENABLED,
+          sandbox: { maxProcesses: 121, maxFileSize: 4096 * 1024 + 1 },
+        }),
+        config,
+      ),
+    ).toEqual([
+      'timeLimit must be at most 15000 ms on this Judge0',
+      'timeout must be at most 20000 ms on this Judge0',
+      'memoryLimit must be at most 500 MB on this Judge0',
+      'sandbox.maxProcesses must be at most 120 processes on this Judge0',
+      'sandbox.maxFileSize must be at most 4194304 bytes on this Judge0',
+      'networkAccess cannot be enabled on this Judge0',
+    ]);
   });
 });

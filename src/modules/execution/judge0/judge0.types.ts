@@ -14,6 +14,15 @@ export interface Judge0SubmissionRequest {
   redirect_stderr_to_stdout: false;
 }
 
+export interface Judge0ConfigInfo {
+  max_cpu_time_limit: number;
+  max_wall_time_limit: number;
+  max_memory_limit: number;
+  max_max_processes_and_or_threads: number;
+  max_max_file_size: number;
+  allow_enable_network: boolean;
+}
+
 export interface Judge0Status {
   id: number;
   description: string;
