@@ -49,6 +49,39 @@ services:
       rabbitmq:
         condition: service_healthy
 
+  worker:
+    build: .
+    profiles: [worker]
+    command: ['node', 'dist/worker.js']
+    restart: unless-stopped
+    environment:
+      LOGGER: console
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-sixcode}:${RABBITMQ_PASS:-sixcode}@rabbitmq:5672
+      RABBITMQ_DELIVERY_LIMIT: ${RABBITMQ_DELIVERY_LIMIT:-5}
+      JUDGE0_URL: http://judge0-server:2358
+      JUDGE0_AUTH_TOKEN: ${JUDGE0_AUTH_TOKEN:-judge0-dev-token}
+      JUDGE0_AUTHZ_TOKEN: ${JUDGE0_AUTHZ_TOKEN:-judge0-dev-admin-token}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
+      WORKER_SHUTDOWN_TIMEOUT_SECONDS: ${WORKER_SHUTDOWN_TIMEOUT_SECONDS:-120}
+    stop_grace_period: ${WORKER_STOP_GRACE_PERIOD:-130s}
+    deploy:
+      replicas: ${WORKER_REPLICAS:-1}
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3001/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+
   judge0-server:
     image: judge0/judge0:1.13.1
     platform: linux/amd64

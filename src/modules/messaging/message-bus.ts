@@ -18,4 +18,6 @@ export interface MessageBus {
     handler: MessageHandler,
     prefetch?: number,
   ): Promise<void>;
+  isConnected(): boolean;
+  stopConsuming(timeoutMs: number): Promise<boolean>;
 }

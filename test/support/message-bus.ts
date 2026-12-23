@@ -14,6 +14,8 @@ export class InMemoryMessageBus implements MessageBus {
   readonly published: PublishedMessage[] = [];
   readonly handlers = new Map<string, MessageHandler>();
   failPublishing = false;
+  connected = true;
+  stopped = false;
 
   publish(queue: string, message: object, options: PublishOptions) {
     if (this.failPublishing) {
@@ -31,6 +33,16 @@ export class InMemoryMessageBus implements MessageBus {
   consume(queue: string, handler: MessageHandler) {
     this.handlers.set(queue, handler);
     return Promise.resolve();
+  }
+
+  isConnected() {
+    return this.connected;
+  }
+
+  stopConsuming() {
+    this.stopped = true;
+    this.handlers.clear();
+    return Promise.resolve(true);
   }
 
   on(queue: string) {

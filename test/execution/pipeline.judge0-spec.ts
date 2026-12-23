@@ -26,6 +26,7 @@ const rabbitUser = process.env.RABBITMQ_USER ?? 'sixcode';
 const rabbitPass = process.env.RABBITMQ_PASS ?? 'sixcode';
 const rabbitHost = process.env.RABBITMQ_HOST ?? 'localhost';
 const vhost = 'sixcode-pipeline-test';
+const externalWorker = process.env.PIPELINE_EXTERNAL_WORKER === '1';
 
 const judge0 = loadJudge0Settings(
   new ConfigService({
@@ -129,6 +130,9 @@ describe('execution pipeline (live RabbitMQ and Judge0)', () => {
     await bus.waitForConnect();
 
     const jobs = executionJobsService(db, bus);
+    await bus.consume(QUEUES.RESULTS, (body) => jobs.handleResult(body));
+    if (externalWorker) return;
+
     const worker = new ExecutionWorker(
       new ExecutionProviderRegistry([
         new Judge0Adapter(new Judge0Client(judge0), judge0.languageCacheMs),
@@ -138,13 +142,12 @@ describe('execution pipeline (live RabbitMQ and Judge0)', () => {
       { pollIntervalMs: 1000 },
     );
 
-    await bus.consume(QUEUES.RESULTS, (body) => jobs.handleResult(body));
     await bus.consume(QUEUES.JOBS, (body) => worker.handleJob(body));
     await bus.consume(QUEUES.CLEANUP, (body) => worker.handleCleanup(body));
   });
 
   afterAll(async () => {
-    await bus?.onModuleDestroy();
+    await bus?.close();
     await db?.destroy();
   });
 
