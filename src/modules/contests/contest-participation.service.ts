@@ -25,6 +25,7 @@ import {
   ContestParticipantEntity,
   ContestSubmissionEntity,
 } from '@/database/models/contests.models';
+import { isUniqueViolation } from '@/helpers/database-error.helper';
 import { paginate } from '@/helpers/pagination.helper';
 import { findOneOrFail } from '@/helpers/repository.helper';
 import { SubmissionsService } from '../submissions/submissions.service';
@@ -140,9 +141,26 @@ export class ContestParticipationService {
     learnerReference: string,
     contestId: string,
     dto: CreateContestSubmissionDto,
+    idempotencyKey?: string,
   ) {
-    const contestSubmission = await this.contestRepo.manager.transaction(
-      async (manager) => {
+    const replay = (manager: EntityManager) =>
+      idempotencyKey
+        ? this.findIdempotent(
+            manager,
+            learnerReference,
+            contestId,
+            dto,
+            idempotencyKey,
+          )
+        : Promise.resolve(null);
+
+    let created = false;
+    const contestSubmission = await this.contestRepo.manager
+      .transaction(async (manager) => {
+        const existing = await replay(manager);
+        if (existing) return existing;
+
+        created = true;
         const contest = await findOneOrFail(
           manager.getRepository(ContestEntity),
           { where: { id: contestId } },
@@ -202,6 +220,7 @@ export class ContestParticipationService {
           {
             context: SubmissionContext.CONTEST,
             exerciseLanguageId: dto.exerciseLanguageId,
+            idempotencyKey,
           },
         );
 
@@ -233,12 +252,59 @@ export class ContestParticipationService {
         );
 
         return contestSubmission;
+      })
+      .catch(async (error: unknown) => {
+        created = false;
+        const existing = isUniqueViolation(error)
+          ? await replay(this.contestRepo.manager)
+          : null;
+        if (!existing) throw error;
+        return existing;
+      });
+
+    if (created) {
+      await this.submissionsService.dispatchExecution(
+        contestSubmission.submissionId,
+      );
+    }
+
+    return contestSubmission;
+  }
+
+  private async findIdempotent(
+    manager: EntityManager,
+    learnerReference: string,
+    contestId: string,
+    dto: CreateContestSubmissionDto,
+    idempotencyKey: string,
+  ) {
+    const contestExercise = await manager.findOneBy(ContestExerciseEntity, {
+      id: dto.contestExerciseId,
+      contestId,
+    });
+    if (!contestExercise) return null;
+
+    const submission = await this.submissionsService.findIdempotent(
+      manager,
+      learnerReference,
+      idempotencyKey,
+      {
+        exerciseId: contestExercise.exerciseId,
+        exerciseLanguageId: dto.exerciseLanguageId,
+        context: SubmissionContext.CONTEST,
+        sourceSnapshot: dto.sourceSnapshot,
       },
     );
+    if (!submission) return null;
 
-    await this.submissionsService.dispatchExecution(
-      contestSubmission.submissionId,
-    );
+    const contestSubmission = await manager.findOneBy(ContestSubmissionEntity, {
+      submissionId: submission.id,
+    });
+    if (contestSubmission?.contestExerciseId !== contestExercise.id) {
+      throw new ConflictException(
+        'This Idempotency-Key was already used for a different submission',
+      );
+    }
 
     return contestSubmission;
   }

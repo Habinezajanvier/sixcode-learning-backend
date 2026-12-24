@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -14,7 +15,11 @@ import {
   SubmissionStatus,
 } from '@/common/constants.common';
 import type { AssessmentSnapshot } from '@/database/models/assessment.models';
-import type { ExecutionSettings } from '@/database/models/execution.models';
+import { ContestSubmissionEntity } from '@/database/models/contests.models';
+import {
+  ExecutionJobEntity,
+  type ExecutionSettings,
+} from '@/database/models/execution.models';
 import {
   ExerciseEntity,
   ExerciseLanguageEntity,
@@ -23,6 +28,7 @@ import {
   SourceFile,
   SubmissionEntity,
 } from '@/database/models/submissions.models';
+import { isUniqueViolation } from '@/helpers/database-error.helper';
 import { paginate } from '@/helpers/pagination.helper';
 import { findOneOrFail } from '@/helpers/repository.helper';
 import {
@@ -61,9 +67,23 @@ const LEARNER_FIELDS = [
   'submission.updatedAt',
 ];
 
+const LANGUAGE_FIELDS = [
+  'profile.id',
+  'profile.language',
+  'profile.languageVersion',
+];
+
 export interface SubmitOptions {
   context: SubmissionContext;
   exerciseLanguageId?: string;
+  idempotencyKey?: string;
+}
+
+export interface SubmissionRequest {
+  exerciseId: string;
+  exerciseLanguageId?: string;
+  context: SubmissionContext;
+  sourceSnapshot: SourceFile[];
 }
 
 @Injectable()
@@ -84,7 +104,11 @@ export class SubmissionsService {
     private readonly assessmentService: AssessmentService,
   ) {}
 
-  async create(learnerReference: string, dto: CreateSubmissionDto) {
+  async create(
+    learnerReference: string,
+    dto: CreateSubmissionDto,
+    idempotencyKey?: string,
+  ) {
     const exercise = await findOneOrFail(
       this.exerciseRepo,
       { where: { id: dto.exerciseId } },
@@ -100,9 +124,30 @@ export class SubmissionsService {
       );
     }
 
-    const submission = await this.submissionRepo.manager.transaction(
-      (manager) =>
-        this.submit(
+    const request: SubmissionRequest = {
+      exerciseId: exercise.id,
+      exerciseLanguageId: dto.exerciseLanguageId,
+      context: SubmissionContext.PRACTICE,
+      sourceSnapshot: dto.sourceSnapshot,
+    };
+    const replay = (manager: EntityManager) =>
+      idempotencyKey
+        ? this.findIdempotent(
+            manager,
+            learnerReference,
+            idempotencyKey,
+            request,
+          )
+        : Promise.resolve(null);
+
+    let created = false;
+    const submission = await this.submissionRepo.manager
+      .transaction(async (manager) => {
+        const existing = await replay(manager);
+        if (existing) return existing;
+
+        created = true;
+        return this.submit(
           manager,
           learnerReference,
           exercise.id,
@@ -110,13 +155,56 @@ export class SubmissionsService {
           {
             context: SubmissionContext.PRACTICE,
             exerciseLanguageId: dto.exerciseLanguageId,
+            idempotencyKey,
           },
-        ),
-    );
+        );
+      })
+      .catch(async (error: unknown) => {
+        created = false;
+        const existing = isUniqueViolation(error)
+          ? await replay(this.submissionRepo.manager)
+          : null;
+        if (!existing) throw error;
+        return existing;
+      });
 
-    await this.executionJobs.dispatchPending(submission.id);
+    if (created) await this.executionJobs.dispatchPending(submission.id);
 
     return this.findOne(learnerReference, submission.id);
+  }
+
+  async findIdempotent(
+    manager: EntityManager,
+    learnerReference: string,
+    idempotencyKey: string,
+    request: SubmissionRequest,
+  ) {
+    const existing = await manager.findOne(SubmissionEntity, {
+      where: { learnerReference, idempotencyKey },
+      select: {
+        id: true,
+        exerciseId: true,
+        context: true,
+        sourceSnapshot: true,
+        executionProfileId: true,
+      },
+    });
+    if (!existing) return null;
+
+    if (
+      existing.exerciseId !== request.exerciseId ||
+      existing.context !== request.context ||
+      fingerprint(existing.sourceSnapshot) !==
+        fingerprint(request.sourceSnapshot) ||
+      (await this.languageProfileId(manager, request)) !==
+        existing.executionProfileId
+    ) {
+      throw new ConflictException(
+        'This Idempotency-Key was already used for a different submission',
+      );
+    }
+
+    return existing;
   }
 
   async submit(
@@ -169,6 +257,7 @@ export class SubmissionsService {
         learnerReference,
         exerciseId,
         context: options.context,
+        idempotencyKey: options.idempotencyKey ?? null,
         attemptNumber,
         sourceSnapshot,
         executionProfileId: language.executionProfileId,
@@ -207,6 +296,8 @@ export class SubmissionsService {
     const qb = this.submissionRepo
       .createQueryBuilder('submission')
       .select(LEARNER_FIELDS)
+      .leftJoin('submission.executionProfile', 'profile')
+      .addSelect(LANGUAGE_FIELDS)
       .where('submission.learnerReference = :learnerReference', {
         learnerReference,
       });
@@ -235,7 +326,7 @@ export class SubmissionsService {
         'submission.feedback',
       ])
       .leftJoin('submission.executionProfile', 'profile')
-      .addSelect(['profile.id', 'profile.language', 'profile.languageVersion'])
+      .addSelect(LANGUAGE_FIELDS)
       .where('submission.id = :id', { id })
       .andWhere('submission.learnerReference = :learnerReference', {
         learnerReference,
@@ -244,13 +335,60 @@ export class SubmissionsService {
 
     if (!submission) throw new NotFoundException('Submission not found');
 
+    const { manager } = this.submissionRepo;
+    const [job, contest] = await Promise.all([
+      manager.findOne(ExecutionJobEntity, {
+        where: { submissionId: id },
+        select: { id: true, status: true, startedAt: true, completedAt: true },
+        order: { attempt: 'DESC' },
+      }),
+      manager.findOne(ContestSubmissionEntity, {
+        where: { submissionId: id },
+        select: {
+          id: true,
+          contestId: true,
+          contestExerciseId: true,
+          attemptNumber: true,
+          isLate: true,
+          status: true,
+        },
+      }),
+    ]);
+
     return {
       ...submission,
-      assessment: await this.assessmentService.feedback(
-        this.submissionRepo.manager,
-        submission.id,
-      ),
+      execution: job
+        ? {
+            status: job.status,
+            startedAt: job.startedAt,
+            completedAt: job.completedAt,
+          }
+        : null,
+      contest: contest
+        ? {
+            contestId: contest.contestId,
+            contestExerciseId: contest.contestExerciseId,
+            attemptNumber: contest.attemptNumber,
+            isLate: contest.isLate,
+            status: contest.status,
+          }
+        : null,
+      assessment: await this.assessmentService.feedback(manager, submission.id),
     };
+  }
+
+  private async languageProfileId(
+    manager: EntityManager,
+    { exerciseId, exerciseLanguageId }: SubmissionRequest,
+  ) {
+    const language = await manager.findOne(ExerciseLanguageEntity, {
+      where: exerciseLanguageId
+        ? { id: exerciseLanguageId, exerciseId }
+        : { exerciseId, isDefault: true },
+      select: { id: true, executionProfileId: true },
+    });
+
+    return language?.executionProfileId ?? null;
   }
 
   private async findLanguage(
@@ -295,4 +433,8 @@ function assessmentProblems(
 
   const program = withFunctionHarness(settings, files);
   return executionRequestErrors(program.settings, program.files);
+}
+
+function fingerprint(files: SourceFile[]) {
+  return JSON.stringify(files.map(({ path, content }) => [path, content]));
 }

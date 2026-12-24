@@ -10,8 +10,9 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { ApiHeader, ApiTags } from '@nestjs/swagger';
 
+import { IdempotencyKey } from '@/common/decorators/idempotency-key.decorator';
 import { CurrentUser } from '@/common/decorators/user.decorator';
 import { PaginationDto } from '@/common/pagination.dto';
 import { ContestParticipationService } from './contest-participation.service';
@@ -44,12 +45,19 @@ export class ContestParticipationController {
   }
 
   @Post('submissions')
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: false,
+    description:
+      'Repeating a request with the same key returns the original submission',
+  })
   submit(
     @CurrentUser('id') learner: string,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: CreateContestSubmissionDto,
+    @IdempotencyKey() idempotencyKey?: string,
   ) {
-    return this.participationService.submit(learner, id, dto);
+    return this.participationService.submit(learner, id, dto, idempotencyKey);
   }
 
   @Get('submissions')
