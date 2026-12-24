@@ -54,6 +54,14 @@ export class ExercisesController {
     return this.exercisesService.findOne(id, user);
   }
 
+  @Get(':id/test-cases')
+  findTestCases(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.exercisesService.findTestCases(id, user);
+  }
+
   @Permissions(Permission.ACADEMY)
   @Get(':id/assessment')
   findAssessment(@Param('id', ParseUUIDPipe) id: string) {

@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, Repository } from 'typeorm';
+import { EntityManager, Not, Repository } from 'typeorm';
 
 import { PaginationDto } from '@/common/pagination.dto';
 import {
@@ -23,9 +23,11 @@ import {
   resolveAssessmentRules,
   snapshotChecksum,
   testCaseErrors,
+  weightErrors,
 } from './assessment-rules';
 import { CreateAssessmentProfileDto } from './dto/create-assessment-profile.dto';
 import { GetAssessmentProfilesDto } from './dto/get-assessment-profiles.dto';
+import { ReorderTestCasesDto } from './dto/reorder-test-cases.dto';
 import { CreateTestCaseDto, UpdateTestCaseDto } from './dto/test-case.dto';
 import { UpdateAssessmentProfileDto } from './dto/update-assessment-profile.dto';
 
@@ -103,6 +105,7 @@ export class AssessmentProfilesService {
       ]);
 
       errors.push(
+        ...weightErrors(profile.weightedTestCases, testCases),
         ...testCases.flatMap((testCase) =>
           testCaseErrors(testCase, profile.assessmentType).map(
             (error) => `Test case "${testCase.title}": ${error}`,
@@ -144,9 +147,18 @@ export class AssessmentProfilesService {
 
   async addTestCase(assessmentProfileId: string, dto: CreateTestCaseDto) {
     const profile = await this.findById(assessmentProfileId);
-    const testCase = this.testCaseRepo.create({ ...dto, assessmentProfileId });
+    const testCase = this.testCaseRepo.create({
+      isEnabled: true,
+      weight: 1,
+      ...dto,
+      assessmentProfileId,
+    });
+    const others = await this.otherTestCases(assessmentProfileId);
 
-    this.assertValid(testCaseErrors(testCase, profile.assessmentType));
+    this.assertValid([
+      ...testCaseErrors(testCase, profile.assessmentType),
+      ...weightErrors(profile.weightedTestCases, [...others, testCase]),
+    ]);
 
     return this.testCaseRepo.save(testCase);
   }
@@ -161,14 +173,62 @@ export class AssessmentProfilesService {
       await this.findTestCase(assessmentProfileId, testCaseId),
       dto,
     );
+    const others = await this.otherTestCases(assessmentProfileId, testCaseId);
 
-    this.assertValid(testCaseErrors(testCase, profile.assessmentType));
+    this.assertValid([
+      ...testCaseErrors(testCase, profile.assessmentType),
+      ...weightErrors(profile.weightedTestCases, [...others, testCase]),
+    ]);
 
     return this.testCaseRepo.save(testCase);
   }
 
+  reorderTestCases(assessmentProfileId: string, dto: ReorderTestCasesDto) {
+    return this.profileRepo.manager.transaction(async (manager) => {
+      const profile = await manager.findOne(AssessmentProfileEntity, {
+        where: { id: assessmentProfileId },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!profile) throw new NotFoundException('Assessment profile not found');
+
+      const existing = await manager.find(TestCaseEntity, {
+        select: { id: true },
+        where: { assessmentProfileId },
+      });
+      const ids = new Set(existing.map((testCase) => testCase.id));
+      const requested = new Set(dto.testCaseIds);
+
+      if (
+        requested.size !== dto.testCaseIds.length ||
+        requested.size !== ids.size ||
+        dto.testCaseIds.some((id) => !ids.has(id))
+      ) {
+        throw new BadRequestException(
+          'testCaseIds must list every test case of the profile exactly once',
+        );
+      }
+
+      for (const [position, id] of dto.testCaseIds.entries()) {
+        await manager.update(TestCaseEntity, { id }, { position });
+      }
+
+      return manager.find(TestCaseEntity, {
+        where: { assessmentProfileId },
+        order: { position: 'ASC' },
+      });
+    });
+  }
+
   async removeTestCase(assessmentProfileId: string, testCaseId: string) {
+    const profile = await this.findById(assessmentProfileId);
     const testCase = await this.findTestCase(assessmentProfileId, testCaseId);
+
+    this.assertValid(
+      weightErrors(
+        profile.weightedTestCases,
+        await this.otherTestCases(assessmentProfileId, testCaseId),
+      ),
+    );
 
     await this.testCaseRepo.remove(testCase);
   }
@@ -262,6 +322,16 @@ export class AssessmentProfilesService {
       snapshot,
       checksum,
     };
+  }
+
+  private otherTestCases(assessmentProfileId: string, excludedId?: string) {
+    return this.testCaseRepo.find({
+      select: { id: true, isEnabled: true, weight: true },
+      where: {
+        assessmentProfileId,
+        ...(excludedId && { id: Not(excludedId) }),
+      },
+    });
   }
 
   private findTestCase(assessmentProfileId: string, id: string) {

@@ -1,7 +1,10 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
-import { AssessmentProfileEntity } from '@/database/models/assessment.models';
+import {
+  AssessmentProfileEntity,
+  TestCaseEntity,
+} from '@/database/models/assessment.models';
 import {
   ExerciseEntity,
   ExerciseFileEntity,
@@ -19,6 +22,7 @@ import { ExercisesService } from './exercises.service';
       ExerciseFileEntity,
       ExerciseLanguageEntity,
       LessonEntity,
+      TestCaseEntity,
     ]),
   ],
   controllers: [ExercisesController],

@@ -2,6 +2,7 @@ import {
   AssessmentType,
   ComparisonMode,
   GradingStrategy,
+  TestType,
 } from '@/common/constants.common';
 import {
   AssessmentOverrides,
@@ -19,11 +20,26 @@ const TEXT_OUTPUT_TYPES = [
   AssessmentType.TEST_SUITE,
 ];
 const AUTOMATED_TYPES = [...TEXT_OUTPUT_TYPES, AssessmentType.FUNCTION];
+const TEST_TYPES: Partial<Record<AssessmentType, TestType[]>> = {
+  [AssessmentType.OUTPUT_MATCH]: [TestType.OUTPUT],
+  [AssessmentType.TEST_SUITE]: [TestType.OUTPUT],
+  [AssessmentType.FUNCTION]: [TestType.UNIT],
+  [AssessmentType.STATIC_ANALYSIS]: [TestType.STATIC],
+};
 
 type TestCaseFields = Pick<
   TestCaseEntity,
-  'input' | 'expectedOutput' | 'invocation' | 'expectedResult' | 'comparison'
+  | 'testType'
+  | 'input'
+  | 'expectedOutput'
+  | 'invocation'
+  | 'expectedResult'
+  | 'comparison'
 >;
+
+export function isAutomatedAssessment(assessmentType: AssessmentType) {
+  return AUTOMATED_TYPES.includes(assessmentType);
+}
 
 export function comparisonErrors(
   assessmentType: AssessmentType,
@@ -56,7 +72,7 @@ export function assessmentRulesErrors(rules: AssessmentRules): string[] {
     errors.push('Manual grading requires manual review');
   }
   if (
-    !AUTOMATED_TYPES.includes(rules.assessmentType) &&
+    !isAutomatedAssessment(rules.assessmentType) &&
     rules.gradingStrategy !== GradingStrategy.MANUAL
   ) {
     errors.push(
@@ -72,6 +88,13 @@ export function testCaseErrors(
   assessmentType: AssessmentType,
 ): string[] {
   const errors: string[] = [];
+  const testTypes = TEST_TYPES[assessmentType];
+
+  if (testTypes && !testTypes.includes(testCase.testType)) {
+    errors.push(
+      `testType must be ${testTypes.join(' or ')} for ${assessmentType} assessments`,
+    );
+  }
 
   if (TEXT_OUTPUT_TYPES.includes(assessmentType)) {
     if (
@@ -116,6 +139,25 @@ export function testCaseErrors(
   }
 
   return errors;
+}
+
+export function weightErrors(
+  weightedTestCases: boolean,
+  testCases: Pick<TestCaseEntity, 'isEnabled' | 'weight'>[],
+): string[] {
+  const enabled = testCases.filter((testCase) => testCase.isEnabled);
+
+  if (
+    weightedTestCases &&
+    enabled.length &&
+    enabled.every((testCase) => Number(testCase.weight) <= 0)
+  ) {
+    return [
+      'A weighted profile needs at least one enabled test case with a positive weight',
+    ];
+  }
+
+  return [];
 }
 
 export function profileRules(

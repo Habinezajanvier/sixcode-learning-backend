@@ -93,6 +93,7 @@ export function exercisesService(db: DataSource) {
     db.getRepository(ExerciseLanguageEntity),
     db.getRepository(LessonEntity),
     db.getRepository(AssessmentProfileEntity),
+    db.getRepository(TestCaseEntity),
   );
 }
 

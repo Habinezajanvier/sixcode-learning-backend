@@ -11,7 +11,10 @@ import {
   Permission,
   PublicationStatus,
 } from '@/common/constants.common';
-import { AssessmentProfileEntity } from '@/database/models/assessment.models';
+import {
+  AssessmentProfileEntity,
+  TestCaseEntity,
+} from '@/database/models/assessment.models';
 import {
   ExerciseEntity,
   ExerciseFileEntity,
@@ -64,6 +67,9 @@ export class ExercisesService {
 
     @InjectRepository(AssessmentProfileEntity)
     private readonly assessmentProfileRepo: Repository<AssessmentProfileEntity>,
+
+    @InjectRepository(TestCaseEntity)
+    private readonly testCaseRepo: Repository<TestCaseEntity>,
   ) {}
 
   async create(dto: CreateExerciseDto) {
@@ -161,6 +167,46 @@ export class ExercisesService {
     await this.assertAssessmentOverrides(exercise);
 
     return this.exerciseRepo.save(exercise);
+  }
+
+  async findTestCases(id: string, user: AuthUser) {
+    const qb = this.exerciseRepo
+      .createQueryBuilder('exercise')
+      .select(['exercise.id', 'exercise.assessmentProfileId'])
+      .where('exercise.id = :id', { id });
+
+    if (!hasPermission(user, Permission.ACADEMY)) {
+      qb.andWhere(LEARNER_VISIBLE, LEARNER_VISIBLE_PARAMS);
+    }
+
+    const exercise = await qb.getOne();
+    if (!exercise) throw new NotFoundException('Exercise not found');
+    if (!exercise.assessmentProfileId) return { testCases: [], hiddenCount: 0 };
+
+    const testCases = await this.testCaseRepo.find({
+      where: {
+        assessmentProfileId: exercise.assessmentProfileId,
+        isEnabled: true,
+      },
+      order: { position: 'ASC', createdAt: 'ASC' },
+    });
+    const visible = testCases.filter((testCase) => !testCase.isHidden);
+
+    return {
+      testCases: visible.map((testCase) => ({
+        id: testCase.id,
+        title: testCase.title,
+        description: testCase.description,
+        testType: testCase.testType,
+        input: testCase.input,
+        expectedOutput: testCase.expectedOutput,
+        invocation: testCase.invocation,
+        expectedResult: testCase.expectedResult,
+        weight: testCase.weight,
+        position: testCase.position,
+      })),
+      hiddenCount: testCases.length - visible.length,
+    };
   }
 
   async findAssessment(id: string) {
