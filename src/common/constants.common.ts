@@ -1,3 +1,6 @@
+/** Every route is served under this prefix. */
+export const API_PREFIX = 'api/v1';
+
 export enum Role {
   ADMIN = 'ADMIN',
   USER = 'USER',
@@ -23,6 +26,27 @@ export enum LessonContentType {
   MARKDOWN = 'markdown',
   VIDEO = 'video',
   INTERACTIVE = 'interactive',
+}
+
+export enum VideoSourceKind {
+  EXTERNAL = 'external',
+  FILE = 'file',
+}
+
+export enum VideoProvider {
+  YOUTUBE = 'youtube',
+  VIMEO = 'vimeo',
+}
+
+export enum InteractiveKind {
+  EXERCISE = 'exercise',
+  EMBED = 'embed',
+}
+
+export enum EmbedProvider {
+  CODEPEN = 'codepen',
+  STACKBLITZ = 'stackblitz',
+  CODESANDBOX = 'codesandbox',
 }
 
 export enum ExerciseVisibility {

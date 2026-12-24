@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   Logger,
@@ -10,7 +11,7 @@ import {
 } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { createReadStream } from 'fs';
-import { open, readdir, rm, stat } from 'fs/promises';
+import { open, readFile, readdir, rm, stat } from 'fs/promises';
 import { extname, join } from 'path';
 import { Readable } from 'stream';
 import {
@@ -28,8 +29,15 @@ import {
   FileEntity,
 } from '@/database/models/files.models';
 import {
+  type ByteRange,
+  parseByteRange,
+  UNSATISFIABLE_RANGE,
+} from '@/helpers/byte-range.helper';
+import {
   detectFileType,
   FILE_SIGNATURE_BYTES,
+  isUtf8Text,
+  isVideoType,
 } from '@/helpers/file-signature.helper';
 import { PaginatedResult, paginate } from '@/helpers/pagination.helper';
 import type { AuthUser } from '@/types/auth';
@@ -38,7 +46,9 @@ import { FileAttachmentTarget } from './file-attachment';
 import {
   FILE_STORAGE_SETTINGS,
   type FileStorageSettings,
+  maxUploadBytes,
 } from './files.config';
+import { FileUrlSigner, type SignedFileUrl } from './file-url-signer';
 import { generateStorageKey } from './storage/storage-key';
 import { StorageObjectNotFoundError } from './storage/storage-provider';
 import { StorageProviderRegistry } from './storage/storage-provider.registry';
@@ -88,6 +98,16 @@ export interface AttachedFileView extends FileView {
 export interface FileDownload {
   file: FileView;
   stream: Readable;
+  /** The part of the file being sent, or null for all of it. */
+  range: ByteRange | null;
+}
+
+/** A `Range` header that starts past the end of the file (HTTP 416). */
+export class RangeNotSatisfiableError extends Error {
+  constructor(readonly size: number) {
+    super('Requested range not satisfiable');
+    this.name = RangeNotSatisfiableError.name;
+  }
 }
 
 const VISIBLE_STATUSES = [FileStatus.ACTIVE, FileStatus.QUARANTINED];
@@ -163,6 +183,8 @@ export class FilesService {
     private readonly settings: FileStorageSettings,
 
     private readonly storage: StorageProviderRegistry,
+
+    private readonly urlSigner: FileUrlSigner,
   ) {}
 
   async upload(
@@ -184,15 +206,35 @@ export class FilesService {
     if (size === 0) {
       throw new BadRequestException('The uploaded file is empty');
     }
-    if (size > this.settings.maxFileBytes) {
+    if (size > maxUploadBytes(this.settings)) {
       throw new PayloadTooLargeException(
-        `Files may be at most ${this.settings.maxFileBytes} bytes`,
+        `Files may be at most ${maxUploadBytes(this.settings)} bytes`,
       );
     }
 
     const detected = detectFileType(await this.readHead(source.path));
 
     if (!detected || !detected.extensions.includes(extension)) {
+      throw new UnsupportedMediaTypeException(
+        'The file content does not match its type',
+      );
+    }
+
+    const video = isVideoType(detected.mimeType);
+    const limit = video
+      ? this.settings.maxVideoBytes
+      : this.settings.maxFileBytes;
+    if (size > limit) {
+      throw new PayloadTooLargeException(
+        `${video ? 'Videos' : 'Files of this type'} may be at most ${limit} bytes`,
+      );
+    }
+
+    // Text files are small (they fall under maxFileBytes), so read them whole.
+    if (
+      detected.mimeType.startsWith('text/') &&
+      !isUtf8Text(await readFile(source.path))
+    ) {
       throw new UnsupportedMediaTypeException(
         'The file content does not match its type',
       );
@@ -269,7 +311,8 @@ export class FilesService {
     return toFileView(await this.loadFile(id));
   }
 
-  async openDownload(id: string): Promise<FileDownload> {
+  /** A time-limited link to an active file's content, for media elements. */
+  async createSignedUrl(id: string): Promise<SignedFileUrl> {
     const file = await this.loadFile(id);
 
     if (file.status !== FileStatus.ACTIVE) {
@@ -278,9 +321,48 @@ export class FilesService {
       );
     }
 
+    return this.urlSigner.url(file.id);
+  }
+
+  /**
+   * Opens a file through a signed link. The signature is checked before the
+   * file is looked up, so an invalid link reveals nothing about the file.
+   */
+  async openSignedDownload(
+    id: string,
+    expires: number,
+    signature: string,
+    rangeHeader?: string,
+  ): Promise<FileDownload> {
+    if (!this.urlSigner.verify(id, expires, signature)) {
+      throw new ForbiddenException('This link is invalid or has expired');
+    }
+    return this.openDownload(id, rangeHeader);
+  }
+
+  /**
+   * Opens a file's content. With a `Range` header, opens only that part;
+   * throws `RangeNotSatisfiableError` if it starts past the end.
+   */
+  async openDownload(id: string, rangeHeader?: string): Promise<FileDownload> {
+    const file = await this.loadFile(id);
+
+    if (file.status !== FileStatus.ACTIVE) {
+      throw new ConflictException(
+        `File ${id} is ${file.status} and cannot be downloaded`,
+      );
+    }
+
+    const range = parseByteRange(rangeHeader, file.size);
+    if (range === UNSATISFIABLE_RANGE) {
+      throw new RangeNotSatisfiableError(file.size);
+    }
+
     try {
-      const stream = await this.storage.get(file.provider).get(file.storageKey);
-      return { file: toFileView(file), stream };
+      const stream = await this.storage
+        .get(file.provider)
+        .get(file.storageKey, range ?? undefined);
+      return { file: toFileView(file), stream, range };
     } catch (error) {
       if (error instanceof StorageObjectNotFoundError) {
         this.logger.error(`Content of file ${id} is missing from storage`);

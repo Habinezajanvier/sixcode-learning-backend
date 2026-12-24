@@ -1,7 +1,9 @@
+import { ApiPropertyOptional, getSchemaPath } from '@nestjs/swagger';
 import {
   IsEnum,
   IsInt,
   IsNotEmpty,
+  IsObject,
   IsOptional,
   IsString,
   IsUUID,
@@ -10,6 +12,11 @@ import {
 } from 'class-validator';
 
 import { LessonContentType } from '@/common/constants.common';
+import {
+  EmbedInteractivePayloadDto,
+  ExerciseInteractivePayloadDto,
+  VideoPayloadDto,
+} from './lesson-payload.dto';
 
 export class CreateLessonDto {
   @IsUUID()
@@ -27,6 +34,22 @@ export class CreateLessonDto {
   @IsOptional()
   @IsEnum(LessonContentType)
   contentType?: LessonContentType;
+
+  /**
+   * Required for video and interactive lessons, null for markdown. Its shape
+   * depends on contentType and is checked by the lessons service.
+   */
+  @ApiPropertyOptional({
+    nullable: true,
+    oneOf: [
+      { $ref: getSchemaPath(VideoPayloadDto) },
+      { $ref: getSchemaPath(ExerciseInteractivePayloadDto) },
+      { $ref: getSchemaPath(EmbedInteractivePayloadDto) },
+    ],
+  })
+  @IsOptional()
+  @IsObject()
+  payload?: Record<string, unknown> | null;
 
   @IsOptional()
   @IsInt()

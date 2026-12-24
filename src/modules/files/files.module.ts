@@ -10,7 +10,12 @@ import {
   FileStorageMigrationEntity,
 } from '@/database/models/files.models';
 import { FileMigrationService } from './file-migration.service';
-import { FILE_STORAGE_SETTINGS, loadFileStorageSettings } from './files.config';
+import { createFileUrlSigner, FileUrlSigner } from './file-url-signer';
+import {
+  FILE_STORAGE_SETTINGS,
+  loadFileStorageSettings,
+  maxUploadBytes,
+} from './files.config';
 import { FilesController } from './files.controller';
 import { FilesService } from './files.service';
 import { StorageProviderRegistry } from './storage/storage-provider.registry';
@@ -36,7 +41,7 @@ const MAX_MULTIPART_FIELD_BYTES = 8 * 1024;
         return {
           storage: new TempUploadStorage(settings.uploadTempDir),
           limits: {
-            fileSize: settings.maxFileBytes,
+            fileSize: maxUploadBytes(settings),
             files: 1,
             fields: MAX_MULTIPART_FIELDS,
             fieldSize: MAX_MULTIPART_FIELD_BYTES,
@@ -51,6 +56,11 @@ const MAX_MULTIPART_FIELD_BYTES = 8 * 1024;
       provide: FILE_STORAGE_SETTINGS,
       inject: [ConfigService],
       useFactory: loadFileStorageSettings,
+    },
+    {
+      provide: FileUrlSigner,
+      inject: [ConfigService],
+      useFactory: createFileUrlSigner,
     },
     StorageProviderRegistry,
     FilesService,
