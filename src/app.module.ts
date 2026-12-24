@@ -17,6 +17,7 @@ import { CoursesModule } from './modules/courses/courses.module';
 import { ExecutionProfilesModule } from './modules/execution-profiles/execution-profiles.module';
 import { ExercisesModule } from './modules/exercises/exercises.module';
 import { FilesModule } from './modules/files/files.module';
+import { GradingModule } from './modules/grading/grading.module';
 import { HealthModule } from './modules/health/health.module';
 import { JobsModule } from './modules/jobs/jobs.module';
 import { LearningPathsModule } from './modules/learning-paths/learning-paths.module';
@@ -47,6 +48,7 @@ import { SubmissionsModule } from './modules/submissions/submissions.module';
     ExecutionProfilesModule,
     AssessmentProfilesModule,
     SubmissionsModule,
+    GradingModule,
     ProgressModule,
     ContestsModule,
     FilesModule,

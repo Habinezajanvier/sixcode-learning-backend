@@ -19,11 +19,22 @@ export type FeedbackRun = Pick<
   'testCaseId' | 'stderr' | 'compileOutput'
 >;
 
+export interface ReviewedGrade {
+  score: number;
+  percentage: number;
+  passed: boolean;
+  comments: string | null;
+  reviewedAt: Date | null;
+  automatic: boolean;
+}
+
 export interface FeedbackInput {
   result: AssessmentResultEntity;
   testCases: TestCaseSnapshot[];
   runs: FeedbackRun[];
   visibility: FeedbackVisibility;
+  review?: ReviewedGrade | null;
+  reviewer?: boolean;
 }
 
 export interface TestFeedback {
@@ -79,29 +90,34 @@ export function assessmentFeedback({
   testCases,
   runs,
   visibility,
+  review = null,
+  reviewer = false,
 }: FeedbackInput): AssessmentFeedback {
-  const graded = result.status === AssessmentStatus.COMPLETED;
+  const graded = result.status === AssessmentStatus.COMPLETED && !review;
+  const showMarks = graded || reviewer || Boolean(review?.automatic);
+  const shown = reviewer ? FeedbackVisibility.DETAILED : visibility;
   const feedback: AssessmentFeedback = {
-    status: result.status,
-    visibility,
+    status: review ? AssessmentStatus.COMPLETED : result.status,
+    visibility: shown,
     gradingStrategy: result.gradingStrategy,
-    score: graded ? result.score : null,
+    score: review?.score ?? (showMarks ? result.score : null),
     maxScore: result.maxScore,
-    percentage: graded ? result.percentage : null,
-    passed: graded ? result.passed : null,
+    percentage: review?.percentage ?? (showMarks ? result.percentage : null),
+    passed: review?.passed ?? (showMarks ? result.passed : null),
     failureReason: result.failureReason,
-    message:
-      MESSAGES[result.status] ??
-      (result.failureReason === AssessmentFailureReason.COMPILATION_ERROR
-        ? 'Your code did not compile'
-        : null),
-    feedback: result.feedback,
-    evaluatedAt: result.completedAt,
+    message: review
+      ? null
+      : (MESSAGES[result.status] ??
+        (result.failureReason === AssessmentFailureReason.COMPILATION_ERROR
+          ? 'Your code did not compile'
+          : null)),
+    feedback: review ? review.comments : result.feedback,
+    evaluatedAt: review ? review.reviewedAt : result.completedAt,
   };
 
-  if (visibility === FeedbackVisibility.SCORE_ONLY) return feedback;
+  if (shown === FeedbackVisibility.SCORE_ONLY) return feedback;
 
-  const detailed = visibility === FeedbackVisibility.DETAILED;
+  const detailed = shown === FeedbackVisibility.DETAILED;
   const snapshots = new Map(testCases.map((test) => [test.id, test]));
   const runsByTest = new Map(runs.map((run) => [run.testCaseId, run]));
 
@@ -119,17 +135,18 @@ export function assessmentFeedback({
       .sort((a, b) => a.position - b.position)
       .map((test) => {
         const snapshot = snapshots.get(test.testCaseId);
+        const revealed = !test.isHidden || reviewer;
         const summary: TestFeedback = {
           position: test.position,
-          title: test.isHidden ? null : (snapshot?.title ?? null),
+          title: revealed ? (snapshot?.title ?? null) : null,
           isHidden: test.isHidden,
           status: test.status,
           failureReason: test.failureReason,
-          marksAwarded: graded ? test.marksAwarded : null,
+          marksAwarded: showMarks ? test.marksAwarded : null,
           maxMarks: test.maxMarks,
           message: test.message,
         };
-        if (!detailed || test.isHidden) return summary;
+        if (!detailed || !revealed) return summary;
 
         return {
           ...summary,

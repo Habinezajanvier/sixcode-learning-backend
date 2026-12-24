@@ -95,6 +95,7 @@ src/
 | `execution-profiles` | `/execution-profiles` | Language, provider, limits, sandbox and environment for running code |
 | `assessment-profiles` | `/assessment-profiles`, `/:id/test-cases`, `/:id/versions` | How a submission is graded, its test cases, and the immutable versions submissions are graded against |
 | `submissions` | `/submissions` | Learner code submissions |
+| `grading` | `/reviews` | Manual review of submissions that need a reviewer |
 | `progress` | `/progress/...` | Enrollments, lesson and exercise progress, completion summaries |
 | `contests` | `/contests/...` | Contest management, registration, contest submissions, leaderboard, events |
 | `health` | `/health` | Liveness and database check |
@@ -189,6 +190,13 @@ The schema follows the initial ERD, with these changes:
   - **Failures:** compilation, runtime and limit failures are wrong answers and score 0. An infrastructure error stores a result with status `error` and no score; the submission can be assessed again, and the error result stays in the history.
   - **Review:** a profile that requires manual review keeps the automatic score as provisional and sets `awaiting_review`.
   - **Once only:** a submission is graded once; assessing it again returns the stored result. Concurrent calls are serialised on the submission row.
+- **Manual review.** When grading leaves a result `awaiting_review` (a `manual` profile, or one that requires review), `assess` opens a pending `manual_reviews` row for it. Academy users work through `/reviews`:
+  - `GET /reviews` lists reviews by `status` (pending by default) and optionally `exerciseId` and `reviewerReference`, oldest first.
+  - `GET /reviews/:id` shows the submission's source and the full assessment: every test, hidden ones included, with input, expected and actual results, and the provisional score.
+  - `POST /reviews/:id/complete` takes `awardedScore` (at most the maximum, at the profile's precision) and optional `comments`. It records the reviewer and the time, and moves the submission from `awaiting_review` to `accepted` (the score reaches the passing percentage) or `rejected`, with the score, pass or fail, and the comments as feedback. A review is completed once; concurrent attempts are serialised.
+  - `PUT /reviews/:id/assignee` assigns a pending review to a reviewer (`reviewerReference`), reassigns it, or unassigns it with `null`. An assigned review can only be completed by its reviewer; an unassigned one by anyone.
+  - `POST /reviews/:id/cancel` takes an optional internal `reason` and grades the submission with its automatic provisional score instead. Only reviews that have one can be cancelled (profiles that require review); a purely manual review can only be reassigned. The review records who cancelled it and when; learners see the automatic score and test marks, not the reason.
+  - Learners then see the reviewed score and comments in their assessment summary. Per-test marks are not shown for a reviewed result, since the reviewer's score replaces them.
 - **Assessment feedback.** `GET /submissions/:id` includes an `assessment` summary (null until the submission is assessed), built from the submission's current result, or its latest one, by `AssessmentService.feedback`. The feedback visibility frozen on the submission decides what it shows:
   - `score_only`: status, score, maximum, percentage, pass or fail, when it was evaluated, a status message and the reviewer's comment;
   - `summary`: also the test counts, the compiler output, and each test's number, title, outcome, failure reason, marks and a generic message;
