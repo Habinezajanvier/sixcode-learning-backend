@@ -18,7 +18,10 @@ import {
   ExecutionRunEntity,
 } from '@/database/models/execution.models';
 import { AssessmentService } from '@/modules/assessment/assessment.service';
-import { RESULT_MARKER } from '@/modules/assessment/function-harness';
+import {
+  PYTHON_HARNESS_FILE,
+  RESULT_MARKER,
+} from '@/modules/assessment/function-harness';
 import {
   type ExecutionJobMessage,
   MESSAGE_VERSION,
@@ -235,7 +238,15 @@ describe('assessment orchestration', () => {
 
     const message = await execute(id, () => `${RESULT_MARKER}5\n`);
 
-    expect(message.files[0].content).toContain('def __sixcode_call');
+    expect(message.settings.entryPoint).toBe(PYTHON_HARNESS_FILE);
+    expect(message.files).toEqual([
+      { path: 'main.py', content: 'def add(a, b):\n    return a + b' },
+      {
+        path: PYTHON_HARNESS_FILE,
+        content: expect.stringContaining('__sixcode_call("main.py", "main")'),
+      },
+    ]);
+    expect(message.stopOnFailure).toBe(false);
     expect(message.runs).toEqual([
       expect.objectContaining({
         stdin: '{"function":"add","arguments":[2,3]}',

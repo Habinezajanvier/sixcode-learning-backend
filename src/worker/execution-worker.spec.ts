@@ -122,6 +122,26 @@ describe('ExecutionWorker', () => {
     });
   });
 
+  it.each([
+    [true, 1],
+    [false, 2],
+  ])(
+    'stops after a failed run only when asked to (stopOnFailure %s)',
+    async (stopOnFailure, submitted) => {
+      const { worker, provider } = setup(
+        new FakeExecutionProvider({
+          result: providerResult({
+            status: ExecutionRunStatus.RUNTIME_ERROR,
+          }),
+        }),
+      );
+
+      await worker.handleJob({ ...job, stopOnFailure });
+
+      expect(provider.submitted).toHaveLength(submitted);
+    },
+  );
+
   it('reports a retryable provider failure and discards the runs it made', async () => {
     const { worker, provider, results } = setup(
       new FakeExecutionProvider({

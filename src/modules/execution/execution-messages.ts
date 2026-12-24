@@ -31,6 +31,7 @@ export interface ExecutionJobMessage {
   settings: ExecutionSettings;
   files: SourceFile[];
   runs: PlannedRun[];
+  stopOnFailure?: boolean;
 }
 
 export interface CompletedRun {
@@ -178,6 +179,13 @@ export function parseJobMessage(value: unknown): ExecutionJobMessage {
       check(problems, ok, `runs[${index}] is malformed`);
     });
   }
+
+  check(
+    problems,
+    value.stopOnFailure === undefined ||
+      typeof value.stopOnFailure === 'boolean',
+    'stopOnFailure must be a boolean',
+  );
 
   if (problems.length) throw new InvalidMessageError(problems);
 

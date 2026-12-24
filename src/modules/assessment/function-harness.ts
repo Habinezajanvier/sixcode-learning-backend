@@ -18,25 +18,16 @@ const LANGUAGES: Record<string, HarnessLanguage> = {
   nodejs: 'javascript',
 };
 
-const HARNESSES: Record<HarnessLanguage, string> = {
-  python: `
+export const PYTHON_HARNESS_FILE = '__sixcode_harness__.py';
 
-def __sixcode_call():
-    import json, sys
-    payload = json.loads(sys.stdin.read())
-    names = payload["function"].split(".")
-    target = globals()[names[0]]
-    for name in names[1:]:
-        target = getattr(target, name)
-    value = target(*payload["arguments"])
-    sys.stdout.write("\\n${RESULT_MARKER}" + json.dumps(value, allow_nan=False) + "\\n")
+const JAVASCRIPT_PRELUDE =
+  ";global.__sixcodePayload = require('fs').readFileSync(0, 'utf8');";
 
+const JAVASCRIPT_DIRECTIVES = /^(#![^\n]*\n)?(\s*(['"])use strict\3)?/;
 
-__sixcode_call()
-`,
-  javascript: `
+const JAVASCRIPT_HARNESS = `
 ;(() => {
-  const payload = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+  const payload = JSON.parse(global.__sixcodePayload);
   const target = eval(payload.function);
   Promise.resolve(target(...payload.arguments)).then(
     (value) => {
@@ -48,19 +39,47 @@ __sixcode_call()
     },
   );
 })();
-`,
-};
+`;
+
+function pythonHarness(entry: string) {
+  const module = posix.basename(entry).replace(/\.py$/, '');
+
+  return `import io, json, os, runpy, sys
+
+
+def __sixcode_call(entry, module):
+    payload = json.loads(sys.stdin.read())
+    sys.stdin = io.StringIO("")
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), entry)
+    sys.path[0] = os.path.dirname(path)
+    names = payload["function"].split(".")
+    target = runpy.run_path(path, run_name=module)[names[0]]
+    for name in names[1:]:
+        target = getattr(target, name)
+    value = target(*payload["arguments"])
+    sys.stdout.write("\\n${RESULT_MARKER}" + json.dumps(value, allow_nan=False) + "\\n")
+
+
+__sixcode_call(${JSON.stringify(entry)}, ${JSON.stringify(module)})
+`;
+}
 
 export type FunctionResult =
   { returned: true; value: unknown } | { returned: false };
+
+export interface HarnessedProgram {
+  settings: ExecutionSettings;
+  files: SourceFile[];
+}
 
 export function functionHarnessErrors(
   settings: ExecutionSettings,
   files: SourceFile[],
 ): string[] {
   const errors: string[] = [];
+  const language = harnessLanguage(settings);
 
-  if (!harnessLanguage(settings)) {
+  if (!language) {
     errors.push(
       `Function assessments support Python and JavaScript, not ${settings.language}`,
     );
@@ -71,6 +90,12 @@ export function functionHarnessErrors(
   if (!entryFile(settings, files)) {
     errors.push('A function assessment needs an entry point');
   }
+  if (
+    language === 'python' &&
+    files.some((file) => posix.normalize(file.path) === PYTHON_HARNESS_FILE)
+  ) {
+    errors.push(`"${PYTHON_HARNESS_FILE}" is reserved for the test harness`);
+  }
 
   return errors;
 }
@@ -78,16 +103,36 @@ export function functionHarnessErrors(
 export function withFunctionHarness(
   settings: ExecutionSettings,
   files: SourceFile[],
-): SourceFile[] {
+): HarnessedProgram {
   const errors = functionHarnessErrors(settings, files);
   if (errors.length) throw new InvalidExecutionRequestError(errors);
 
   const entry = entryFile(settings, files)!;
-  const harness = HARNESSES[harnessLanguage(settings)];
 
-  return files.map((file) =>
-    file === entry ? { ...file, content: `${file.content}${harness}` } : file,
-  );
+  if (harnessLanguage(settings) === 'python') {
+    return {
+      settings: { ...settings, entryPoint: PYTHON_HARNESS_FILE },
+      files: [
+        ...files,
+        {
+          path: PYTHON_HARNESS_FILE,
+          content: pythonHarness(posix.normalize(entry.path)),
+        },
+      ],
+    };
+  }
+
+  return {
+    settings,
+    files: files.map((file) =>
+      file === entry
+        ? {
+            ...file,
+            content: `${withPrelude(file.content)}${JAVASCRIPT_HARNESS}`,
+          }
+        : file,
+    ),
+  };
 }
 
 export function functionPayload(invocation: FunctionInvocation) {
@@ -111,6 +156,12 @@ export function functionResult(stdout: string | null): FunctionResult {
   } catch {
     return { returned: false };
   }
+}
+
+function withPrelude(content: string) {
+  const [head] = JAVASCRIPT_DIRECTIVES.exec(content)!;
+
+  return `${head}${JAVASCRIPT_PRELUDE}${content.slice(head.length)}`;
 }
 
 function harnessLanguage(settings: ExecutionSettings) {
