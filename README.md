@@ -186,6 +186,12 @@ The schema follows the initial ERD, with these changes:
   - **Failures:** compilation, runtime and limit failures are wrong answers and score 0. An infrastructure error stores a result with status `error` and no score; the submission can be assessed again, and the error result stays in the history.
   - **Review:** a profile that requires manual review keeps the automatic score as provisional and sets `awaiting_review`.
   - **Once only:** a submission is graded once; assessing it again returns the stored result. Concurrent calls are serialised on the submission row.
+- **Assessment feedback.** `GET /submissions/:id` includes an `assessment` summary (null until the submission is assessed), built from the submission's current result, or its latest one, by `AssessmentService.feedback`. The feedback visibility frozen on the submission decides what it shows:
+  - `score_only`: status, score, maximum, percentage, pass or fail, when it was evaluated, a status message and the reviewer's comment;
+  - `summary`: also the test counts, the compiler output, and each test's number, title, outcome, failure reason, marks and a generic message;
+  - `detailed`: also, for visible tests, the input or function call, the expected and actual result, stderr, and time, memory and exit code.
+  - Hidden tests only ever show their outcome, failure reason and marks: never their title, input, expected or actual result, or stderr. Messages never include an expected result.
+  - A score awaiting review is not shown until the review is done, and a platform failure is reported without a score and without counting against the learner.
 - **Grading is final.** An accepted or rejected submission cannot be graded again; corrections go through `score_adjustments`.
 - **Execution tracking.** An `execution_jobs` row is one attempt at running a submission; at most one job per submission is queued or running. `execution_runs` stores one normalised result per test case.
 - **Execution jobs.** Untrusted code never runs in the API process:

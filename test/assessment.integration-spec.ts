@@ -451,4 +451,66 @@ describe('assessment orchestration', () => {
       await expect(assess(id)).resolves.toBeNull();
     });
   });
+
+  describe('feedback', () => {
+    it('shows learners the assessment summary of their submission', async () => {
+      const profile = await insert(
+        `INSERT INTO assessment_profiles (name, assessment_type, comparison, feedback_visibility)
+         VALUES ('Detailed', 'output_match', '{"mode": "trimmed", "caseSensitive": true}', 'detailed')`,
+      );
+      for (const [position, input, expected, hidden] of [
+        [0, 'abc', 'cba', false],
+        [1, 'hidden-in', 'hidden-out', true],
+      ] as const) {
+        await insert(
+          `INSERT INTO test_cases (assessment_profile_id, title, test_type, input, expected_output, position, is_hidden)
+           VALUES ($1, $2, 'output', $3, $4, $5, $6)`,
+          [profile, `Test ${position}`, input, expected, position, hidden],
+        );
+      }
+      const exerciseId = await exercise(profile, ids.python);
+      const { id } = await submit(
+        exerciseId,
+        'main.py',
+        'print(input()[::-1])',
+      );
+      const learner = `learner-${learners}`;
+
+      await expect(submissions.findOne(learner, id)).resolves.toMatchObject({
+        assessment: null,
+      });
+
+      await execute(id, (stdin) => `${[...stdin!].reverse().join('')}\n`);
+      await assess(id);
+      const { assessment: summary } = await submissions.findOne(learner, id);
+
+      expect(summary).toMatchObject({
+        status: AssessmentStatus.COMPLETED,
+        visibility: 'detailed',
+        score: 50,
+        maxScore: 100,
+        passed: false,
+        tests: { total: 2, passed: 1, failed: 1 },
+      });
+      expect(summary!.testCases).toEqual([
+        expect.objectContaining({
+          title: 'Test 0',
+          input: 'abc',
+          expected: 'cba',
+          actual: { output: 'cba\n' },
+        }),
+        {
+          position: 1,
+          title: null,
+          isHidden: true,
+          status: TestCaseResultStatus.FAILED,
+          failureReason: TestFailureReason.WRONG_ANSWER,
+          marksAwarded: 0,
+          maxMarks: 50,
+          message: 'The result does not match the expected result',
+        },
+      ]);
+      expect(JSON.stringify(summary)).not.toContain('hidden-');
+    });
+  });
 });

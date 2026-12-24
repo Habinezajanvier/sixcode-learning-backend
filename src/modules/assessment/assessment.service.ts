@@ -4,6 +4,7 @@ import type { EntityManager } from 'typeorm';
 import {
   AssessmentStatus,
   ExecutionJobStatus,
+  FeedbackVisibility,
 } from '@/common/constants.common';
 import {
   AssessmentProfileVersionEntity,
@@ -17,6 +18,7 @@ import {
 import { SubmissionEntity } from '@/database/models/submissions.models';
 import { gradeAssessment } from '../grading/grading';
 import { evaluateAssessment } from './evaluation';
+import { assessmentFeedback } from './feedback';
 
 @Injectable()
 export class AssessmentService {
@@ -108,21 +110,59 @@ export class AssessmentService {
       AssessmentProfileVersionEntity,
       { id: submission.assessmentProfileVersionId },
     );
+    return evaluateAssessment({
+      settings: submission.assessmentSettings,
+      testCases: version.snapshot.testCases,
+      runs: await this.latestRuns(manager, submissionId),
+    });
+  }
+
+  async feedback(manager: EntityManager, submissionId: string) {
+    const submission = await manager.findOne(SubmissionEntity, {
+      where: { id: submissionId },
+      select: {
+        id: true,
+        assessmentSettings: true,
+        currentAssessmentResultId: true,
+      },
+    });
+    if (!submission) throw new NotFoundException('Submission not found');
+
+    const result = await manager.findOne(AssessmentResultEntity, {
+      where: submission.currentAssessmentResultId
+        ? { id: submission.currentAssessmentResultId }
+        : { submissionId },
+      relations: { testCaseResults: true },
+      order: { createdAt: 'DESC', testCaseResults: { position: 'ASC' } },
+    });
+    if (!result) return null;
+
+    const version = await manager.findOneByOrFail(
+      AssessmentProfileVersionEntity,
+      { id: result.assessmentProfileVersionId },
+    );
+
+    return assessmentFeedback({
+      result,
+      testCases: version.snapshot.testCases,
+      runs: await this.latestRuns(manager, submissionId),
+      visibility:
+        submission.assessmentSettings?.feedbackVisibility ??
+        FeedbackVisibility.SUMMARY,
+    });
+  }
+
+  private async latestRuns(manager: EntityManager, submissionId: string) {
     const job = await manager.findOne(ExecutionJobEntity, {
       where: { submissionId, status: ExecutionJobStatus.SUCCEEDED },
       order: { attempt: 'DESC' },
     });
-    const runs = job
-      ? await manager.find(ExecutionRunEntity, {
+
+    return job
+      ? manager.find(ExecutionRunEntity, {
           where: { executionJobId: job.id },
           order: { position: 'ASC' },
         })
       : [];
-
-    return evaluateAssessment({
-      settings: submission.assessmentSettings,
-      testCases: version.snapshot.testCases,
-      runs,
-    });
   }
 }
