@@ -282,4 +282,87 @@ describe('assessmentFeedback', () => {
         .feedback,
     ).toBe('Nice work');
   });
+
+  it('shows the reviewed grade once a review is complete', () => {
+    const reviewedAt = new Date('2026-12-24T12:00:00Z');
+    const summary = assessmentFeedback({
+      result: result({ status: AssessmentStatus.AWAITING_REVIEW }),
+      testCases,
+      runs,
+      visibility: FeedbackVisibility.SUMMARY,
+      review: {
+        score: 8,
+        percentage: 80,
+        passed: true,
+        comments: 'Well reasoned',
+        reviewedAt,
+        automatic: false,
+      },
+    });
+
+    expect(summary).toMatchObject({
+      status: AssessmentStatus.COMPLETED,
+      score: 8,
+      percentage: 80,
+      passed: true,
+      message: null,
+      feedback: 'Well reasoned',
+      evaluatedAt: reviewedAt,
+    });
+    expect(summary.testCases!.map(({ marksAwarded }) => marksAwarded)).toEqual([
+      null,
+      null,
+    ]);
+  });
+
+  it('keeps the test marks when the automatic score stands', () => {
+    const summary = assessmentFeedback({
+      result: result({ status: AssessmentStatus.AWAITING_REVIEW }),
+      testCases,
+      runs,
+      visibility: FeedbackVisibility.SUMMARY,
+      review: {
+        score: 5,
+        percentage: 50,
+        passed: false,
+        comments: null,
+        reviewedAt: new Date('2026-12-24T12:00:00Z'),
+        automatic: true,
+      },
+    });
+
+    expect(summary).toMatchObject({
+      status: AssessmentStatus.COMPLETED,
+      score: 5,
+      feedback: null,
+    });
+    expect(summary.testCases!.map(({ marksAwarded }) => marksAwarded)).toEqual([
+      5, 0,
+    ]);
+  });
+
+  it('shows reviewers every test in full with the provisional score', () => {
+    const view = assessmentFeedback({
+      result: result({ status: AssessmentStatus.AWAITING_REVIEW }),
+      testCases,
+      runs,
+      visibility: FeedbackVisibility.SCORE_ONLY,
+      reviewer: true,
+    });
+
+    expect(view).toMatchObject({
+      visibility: FeedbackVisibility.DETAILED,
+      score: 5,
+      passed: false,
+    });
+    expect(view.testCases![1]).toMatchObject({
+      title: 'Title hidden',
+      isHidden: true,
+      input: 'secret input hidden',
+      expected: 'secret expected hidden',
+      actual: { output: 'secret actual hidden' },
+      stderr: 'secret stderr',
+      marksAwarded: 0,
+    });
+  });
 });

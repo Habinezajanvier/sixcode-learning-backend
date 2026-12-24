@@ -27,6 +27,7 @@ import {
   ExerciseProgressEntity,
   LessonProgressEntity,
 } from '@/database/models/progress.models';
+import { ManualReviewEntity } from '@/database/models/grading.models';
 import { SubmissionEntity } from '@/database/models/submissions.models';
 import { AssessmentProfilesService } from '@/modules/assessment-profiles/assessment-profiles.service';
 import { AssessmentService } from '@/modules/assessment/assessment.service';
@@ -37,6 +38,7 @@ import { InMemoryMessageBus } from './message-bus';
 import { ContestParticipationService } from '@/modules/contests/contest-participation.service';
 import { ContestsService } from '@/modules/contests/contests.service';
 import { ExercisesService } from '@/modules/exercises/exercises.service';
+import { ReviewsService } from '@/modules/grading/reviews.service';
 import { ProgressService } from '@/modules/progress/progress.service';
 import { SubmissionsService } from '@/modules/submissions/submissions.service';
 
@@ -114,5 +116,12 @@ export function contestParticipationService(db: DataSource) {
     db.getRepository(ContestEntity),
     db.getRepository(ContestSubmissionEntity),
     submissionsService(db),
+  );
+}
+
+export function reviewsService(db: DataSource) {
+  return new ReviewsService(
+    db.getRepository(ManualReviewEntity),
+    new AssessmentService(),
   );
 }

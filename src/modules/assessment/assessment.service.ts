@@ -1,11 +1,13 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import type { EntityManager } from 'typeorm';
+import { type EntityManager, In } from 'typeorm';
 
 import {
   AssessmentStatus,
   ExecutionJobStatus,
   FeedbackVisibility,
+  ReviewStatus,
 } from '@/common/constants.common';
+import type { AssessmentSettings } from '@/database/models/assessment.models';
 import {
   AssessmentProfileVersionEntity,
   AssessmentResultEntity,
@@ -15,10 +17,12 @@ import {
   ExecutionJobEntity,
   ExecutionRunEntity,
 } from '@/database/models/execution.models';
+import { ManualReviewEntity } from '@/database/models/grading.models';
 import { SubmissionEntity } from '@/database/models/submissions.models';
 import { gradeAssessment } from '../grading/grading';
+import { isPassing, scorePercentage } from '../grading/score';
 import { evaluateAssessment } from './evaluation';
-import { assessmentFeedback } from './feedback';
+import { assessmentFeedback, type ReviewedGrade } from './feedback';
 
 @Injectable()
 export class AssessmentService {
@@ -85,6 +89,16 @@ export class AssessmentService {
       ),
     );
 
+    if (grade.status === AssessmentStatus.AWAITING_REVIEW) {
+      await manager.save(
+        manager.create(ManualReviewEntity, {
+          submissionId,
+          assessmentResultId: result.id,
+          maxScore: grade.maxScore,
+        }),
+      );
+    }
+
     return result;
   }
 
@@ -137,19 +151,48 @@ export class AssessmentService {
     });
     if (!result) return null;
 
+    const settings = submission.assessmentSettings;
+    const review = await manager.findOneBy(ManualReviewEntity, {
+      assessmentResultId: result.id,
+      status: In([ReviewStatus.COMPLETED, ReviewStatus.CANCELLED]),
+    });
+
+    return assessmentFeedback({
+      ...(await this.evidence(manager, result)),
+      visibility: settings?.feedbackVisibility ?? FeedbackVisibility.SUMMARY,
+      review:
+        review && settings ? reviewedGrade(review, result, settings) : null,
+    });
+  }
+
+  async reviewerView(manager: EntityManager, assessmentResultId: string) {
+    const result = await manager.findOneOrFail(AssessmentResultEntity, {
+      where: { id: assessmentResultId },
+      relations: { testCaseResults: true },
+      order: { testCaseResults: { position: 'ASC' } },
+    });
+
+    return assessmentFeedback({
+      ...(await this.evidence(manager, result)),
+      visibility: FeedbackVisibility.DETAILED,
+      reviewer: true,
+    });
+  }
+
+  private async evidence(
+    manager: EntityManager,
+    result: AssessmentResultEntity,
+  ) {
     const version = await manager.findOneByOrFail(
       AssessmentProfileVersionEntity,
       { id: result.assessmentProfileVersionId },
     );
 
-    return assessmentFeedback({
+    return {
       result,
       testCases: version.snapshot.testCases,
-      runs: await this.latestRuns(manager, submissionId),
-      visibility:
-        submission.assessmentSettings?.feedbackVisibility ??
-        FeedbackVisibility.SUMMARY,
-    });
+      runs: await this.latestRuns(manager, result.submissionId),
+    };
   }
 
   private async latestRuns(manager: EntityManager, submissionId: string) {
@@ -165,4 +208,32 @@ export class AssessmentService {
         })
       : [];
   }
+}
+
+function reviewedGrade(
+  review: ManualReviewEntity,
+  result: AssessmentResultEntity,
+  settings: AssessmentSettings,
+): ReviewedGrade {
+  if (review.status === ReviewStatus.CANCELLED) {
+    return {
+      score: result.score!,
+      percentage: result.percentage!,
+      passed: result.passed!,
+      comments: null,
+      reviewedAt: review.reviewedAt,
+      automatic: true,
+    };
+  }
+
+  const percentage = scorePercentage(review.awardedScore!, review.maxScore);
+
+  return {
+    score: review.awardedScore!,
+    percentage,
+    passed: isPassing(percentage, settings.passingPercentage),
+    comments: review.comments,
+    reviewedAt: review.reviewedAt,
+    automatic: false,
+  };
 }
