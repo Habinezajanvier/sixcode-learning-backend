@@ -34,6 +34,7 @@ import {
   withFunctionHarness,
 } from '../assessment/function-harness';
 import { AssessmentProfilesService } from '../assessment-profiles/assessment-profiles.service';
+import { AssessmentService } from '../assessment/assessment.service';
 import { ExecutionJobsService } from '../execution-jobs/execution-jobs.service';
 import { resolveExecutionSettings } from '../execution-profiles/execution-settings';
 import { executionRequestErrors } from '../execution/execution-request';
@@ -79,6 +80,8 @@ export class SubmissionsService {
     private readonly assessmentProfilesService: AssessmentProfilesService,
 
     private readonly executionJobs: ExecutionJobsService,
+
+    private readonly assessmentService: AssessmentService,
   ) {}
 
   async create(learnerReference: string, dto: CreateSubmissionDto) {
@@ -241,7 +244,13 @@ export class SubmissionsService {
 
     if (!submission) throw new NotFoundException('Submission not found');
 
-    return submission;
+    return {
+      ...submission,
+      assessment: await this.assessmentService.feedback(
+        this.submissionRepo.manager,
+        submission.id,
+      ),
+    };
   }
 
   private async findLanguage(

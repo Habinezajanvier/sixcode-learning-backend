@@ -29,6 +29,7 @@ import {
 } from '@/database/models/progress.models';
 import { SubmissionEntity } from '@/database/models/submissions.models';
 import { AssessmentProfilesService } from '@/modules/assessment-profiles/assessment-profiles.service';
+import { AssessmentService } from '@/modules/assessment/assessment.service';
 import type { ExecutionJobSettings } from '@/modules/execution-jobs/execution-jobs.config';
 import { ExecutionJobsService } from '@/modules/execution-jobs/execution-jobs.service';
 import type { MessageBus } from '@/modules/messaging/message-bus';
@@ -83,6 +84,7 @@ export function submissionsService(
     progressService(db),
     assessmentProfilesService(db),
     executionJobsService(db, bus),
+    new AssessmentService(),
   );
 }
 
