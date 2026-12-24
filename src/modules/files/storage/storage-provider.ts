@@ -1,5 +1,7 @@
 import { Readable } from 'stream';
 
+import type { ByteRange } from '@/helpers/byte-range.helper';
+
 export interface StoredObject {
   size: number;
   checksum: string;
@@ -23,7 +25,8 @@ export interface StorageProvider {
     body: Readable,
     options: PutObjectOptions,
   ): Promise<StoredObject>;
-  get(key: string): Promise<Readable>;
+  /** The object's content, or only `range` of it when given. */
+  get(key: string, range?: ByteRange): Promise<Readable>;
   delete(key: string): Promise<void>;
   exists(key: string): Promise<boolean>;
   stat(key: string): Promise<StorageObjectStat | null>;

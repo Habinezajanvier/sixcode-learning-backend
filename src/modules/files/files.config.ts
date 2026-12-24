@@ -10,6 +10,7 @@ export interface FileStorageSettings {
   localRoot: string;
   uploadTempDir: string;
   maxFileBytes: number;
+  maxVideoBytes: number;
   allowedExtensions: string[];
   quarantineUploads: boolean;
   deletedRetentionDays: number;
@@ -22,6 +23,7 @@ export interface FileStorageSettings {
 }
 
 const DEFAULT_MAX_FILE_BYTES = 10 * 1024 * 1024;
+const DEFAULT_MAX_VIDEO_BYTES = 500 * 1024 * 1024;
 const DEFAULT_ALLOWED_EXTENSIONS = [
   'pdf',
   'png',
@@ -30,6 +32,10 @@ const DEFAULT_ALLOWED_EXTENSIONS = [
   'gif',
   'webp',
   'zip',
+  'mp4',
+  'm4v',
+  'webm',
+  'vtt',
 ];
 
 function positiveInt(value: unknown, fallback: number): number {
@@ -43,6 +49,11 @@ function list(value: string | undefined, fallback: string[]): string[] {
     .map((item) => item.trim().toLowerCase().replace(/^\./, ''))
     .filter(Boolean);
   return items.length ? [...new Set(items)] : fallback;
+}
+
+/** The largest upload of any type: what multer lets through to the service. */
+export function maxUploadBytes(settings: FileStorageSettings): number {
+  return Math.max(settings.maxFileBytes, settings.maxVideoBytes);
 }
 
 export function loadFileStorageSettings(
@@ -69,6 +80,10 @@ export function loadFileStorageSettings(
     maxFileBytes: positiveInt(
       config.get('FILE_MAX_SIZE_BYTES'),
       DEFAULT_MAX_FILE_BYTES,
+    ),
+    maxVideoBytes: positiveInt(
+      config.get('FILE_MAX_VIDEO_SIZE_BYTES'),
+      DEFAULT_MAX_VIDEO_BYTES,
     ),
     allowedExtensions: list(
       config.get<string>('FILE_ALLOWED_EXTENSIONS'),

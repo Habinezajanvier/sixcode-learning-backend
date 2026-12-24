@@ -8,7 +8,7 @@ import {
 import type { Request, Response } from 'express';
 import { QueryFailedError } from 'typeorm';
 
-import { logger } from '@/utils/logger';
+import { logger, redactUrl } from '@/utils/logger';
 
 interface ErrorBody {
   statusCode: number;
@@ -28,6 +28,7 @@ const STATUS_CODES: Record<number, string> = {
   404: 'NOT_FOUND',
   409: 'CONFLICT',
   422: 'UNPROCESSABLE_ENTITY',
+  416: 'RANGE_NOT_SATISFIABLE',
   429: 'TOO_MANY_REQUESTS',
   502: 'BAD_GATEWAY',
   503: 'SERVICE_UNAVAILABLE',
@@ -43,7 +44,10 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const error = this.toErrorBody(exception);
 
     if (error.statusCode >= 500) {
-      logger.error(exception, { method: request.method, url: request.url });
+      logger.error(exception, {
+        method: request.method,
+        url: redactUrl(request.url),
+      });
     }
 
     response.status(error.statusCode).json({ success: false, error });

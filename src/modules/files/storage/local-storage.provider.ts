@@ -5,6 +5,7 @@ import { dirname, resolve, sep } from 'path';
 import { Readable, Transform } from 'stream';
 import { pipeline } from 'stream/promises';
 
+import type { ByteRange } from '@/helpers/byte-range.helper';
 import {
   InvalidStorageKeyError,
   PutObjectOptions,
@@ -70,12 +71,14 @@ export class LocalStorageProvider implements StorageProvider {
     return { size, checksum: hash.digest('hex') };
   }
 
-  async get(key: string): Promise<Readable> {
+  async get(key: string, range?: ByteRange): Promise<Readable> {
     const target = this.resolve(key);
 
     try {
       const handle = await open(target, 'r');
-      return handle.createReadStream();
+      return handle.createReadStream(
+        range ? { start: range.start, end: range.end } : undefined,
+      );
     } catch (error) {
       if (isMissing(error)) throw new StorageObjectNotFoundError(key);
       throw error;

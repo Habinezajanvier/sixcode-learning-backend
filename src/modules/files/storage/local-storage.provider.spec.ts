@@ -52,6 +52,20 @@ describe('LocalStorageProvider', () => {
     await expect(provider.delete(key)).resolves.toBeUndefined();
   });
 
+  it('streams back only the requested byte range', async () => {
+    const key = 'lesson/media/clip.mp4';
+    await provider.put(key, Readable.from(Buffer.from('0123456789')), {
+      contentType: 'video/mp4',
+    });
+
+    expect(
+      (await readAll(await provider.get(key, { start: 2, end: 5 }))).toString(),
+    ).toBe('2345');
+    expect(
+      (await readAll(await provider.get(key, { start: 9, end: 9 }))).toString(),
+    ).toBe('9');
+  });
+
   it('reports a missing object as not found', async () => {
     await expect(provider.get('platform/missing.pdf')).rejects.toBeInstanceOf(
       StorageObjectNotFoundError,

@@ -4,6 +4,13 @@ import type { NextFunction, Request, Response } from 'express';
 
 type LogLevel = 'info' | 'warn' | 'error' | 'request' | 'query' | 'migration';
 
+const SECRET_QUERY_PARAMS = /([?&](?:signature)=)[^&#]*/gi;
+
+/** A URL fit for the logs: signed links are credentials until they expire. */
+export function redactUrl(url: string): string {
+  return url.replace(SECRET_QUERY_PARAMS, '$1REDACTED');
+}
+
 class AppLogger {
   private readonly directory = path.resolve('logs');
   private stream?: fs.WriteStream;
@@ -44,7 +51,7 @@ class AppLogger {
       this.write('request', {
         requestId: req.get('x-request-id'),
         method: req.method,
-        url: req.originalUrl,
+        url: redactUrl(req.originalUrl),
         status: res.statusCode,
         durationMs: Number(durationMs.toFixed(2)),
         contentLength: Number(res.get('content-length') ?? 0),

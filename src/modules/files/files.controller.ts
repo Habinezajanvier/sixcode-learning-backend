@@ -4,7 +4,9 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
   HttpCode,
+  HttpException,
   HttpStatus,
   Param,
   ParseUUIDPipe,
@@ -21,6 +23,7 @@ import type { Response } from 'express';
 
 import { Permission } from '@/common/constants.common';
 import { Permissions } from '@/common/decorators/permission.decorator';
+import { Public } from '@/common/decorators/public.decorator';
 import { CurrentUser } from '@/common/decorators/user.decorator';
 import type { AuthUser } from '@/types/auth';
 import {
@@ -28,9 +31,14 @@ import {
   DownloadFileDto,
   FileAttachmentParamsDto,
   GetFilesDto,
+  SignedContentQueryDto,
   UploadFileDto,
 } from './dto/file.dto';
-import { FilesService } from './files.service';
+import {
+  type FileDownload,
+  FilesService,
+  RangeNotSatisfiableError,
+} from './files.service';
 import { TempUploadCleanupInterceptor } from './temp-upload-cleanup.interceptor';
 import type { UploadedTempFile } from './temp-upload.storage';
 
@@ -90,23 +98,84 @@ export class FilesController {
   }
 
   @Get(':id/content')
-  async download(
+  download(
     @Param('id', ParseUUIDPipe) id: string,
     @Query() query: DownloadFileDto,
+    @Headers('range') rangeHeader: string | undefined,
     @Res({ passthrough: true }) res: Response,
   ): Promise<StreamableFile> {
-    const { file, stream } = await this.filesService.openDownload(id);
+    return this.send(
+      res,
+      this.filesService.openDownload(id, rangeHeader),
+      query.inline ? 'inline' : 'attachment',
+    );
+  }
+
+  /**
+   * A link to the file's content that works without an Authorization header,
+   * for `<video>`, `<audio>`, `<track>` and `<img>` elements. It expires after
+   * `FILE_SIGNED_URL_TTL_SECONDS`; ask for a new one when it does.
+   */
+  @Post(':id/signed-url')
+  @HttpCode(HttpStatus.OK)
+  createSignedUrl(@Param('id', ParseUUIDPipe) id: string) {
+    return this.filesService.createSignedUrl(id);
+  }
+
+  @Public()
+  @Get(':id/signed-content')
+  signedContent(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query() query: SignedContentQueryDto,
+    @Headers('range') rangeHeader: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    // Keep the link out of the Referer of anything the content loads.
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    return this.send(
+      res,
+      this.filesService.openSignedDownload(
+        id,
+        Number(query.expires),
+        query.signature,
+        rangeHeader,
+      ),
+      'inline',
+    );
+  }
+
+  /** Streams a download, as 206 Partial Content when a range was asked for. */
+  private async send(
+    res: Response,
+    opening: Promise<FileDownload>,
+    disposition: 'attachment' | 'inline',
+  ): Promise<StreamableFile> {
+    res.setHeader('Accept-Ranges', 'bytes');
+
+    const { file, stream, range } = await opening.catch((error: unknown) => {
+      if (!(error instanceof RangeNotSatisfiableError)) throw error;
+      res.setHeader('Content-Range', `bytes */${error.size}`);
+      throw new HttpException(
+        error.message,
+        HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE,
+      );
+    });
 
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'private, no-store');
+    if (range) {
+      // Lets video players seek without downloading the whole file.
+      res.status(HttpStatus.PARTIAL_CONTENT);
+      res.setHeader(
+        'Content-Range',
+        `bytes ${range.start}-${range.end}/${file.size}`,
+      );
+    }
 
     return new StreamableFile(stream, {
       type: file.mimeType,
-      length: file.size,
-      disposition: contentDisposition(
-        query.inline ? 'inline' : 'attachment',
-        file.originalName,
-      ),
+      length: range ? range.end - range.start + 1 : file.size,
+      disposition: contentDisposition(disposition, file.originalName),
     });
   }
 

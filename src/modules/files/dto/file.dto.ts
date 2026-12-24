@@ -15,6 +15,7 @@ import {
 import { FileStatus } from '@/common/constants.common';
 import { SearchDto } from '@/common/pagination.dto';
 import { ENTITY_TYPE_PATTERN, RESOURCE_NAME_PATTERN } from '../file-attachment';
+import { SIGNATURE_PATTERN } from '../file-url-signer';
 
 const MAX_METADATA_LENGTH = 4096;
 
@@ -111,6 +112,15 @@ export class GetFilesDto extends SearchDto {
   @IsOptional()
   @IsDateString()
   to?: string;
+}
+
+export class SignedContentQueryDto {
+  /** Unix seconds after which the link stops working. */
+  @Matches(/^\d{1,12}$/, { message: 'expires must be a Unix time in seconds' })
+  expires: string;
+
+  @Matches(SIGNATURE_PATTERN, { message: 'signature is malformed' })
+  signature: string;
 }
 
 export class DownloadFileDto {
