@@ -26,6 +26,7 @@ import {
   assessmentRulesErrors,
   profileRules,
   resolveAssessmentRules,
+  resolveAssessmentSettings,
 } from '../assessment-profiles/assessment-rules';
 import { CreateExerciseDto } from './dto/create-exercise.dto';
 import {
@@ -160,6 +161,31 @@ export class ExercisesService {
     await this.assertAssessmentOverrides(exercise);
 
     return this.exerciseRepo.save(exercise);
+  }
+
+  async findAssessment(id: string) {
+    const exercise = await this.findById(id);
+    const overrides = exercise.assessmentOverrides ?? {};
+
+    if (!exercise.assessmentProfileId) {
+      return { assessmentProfile: null, overrides, settings: null };
+    }
+
+    const profile = await findOneOrFail(
+      this.assessmentProfileRepo,
+      { where: { id: exercise.assessmentProfileId } },
+      'Assessment profile',
+    );
+
+    return {
+      assessmentProfile: { id: profile.id, name: profile.name },
+      overrides,
+      settings: resolveAssessmentSettings(
+        profileRules(profile),
+        overrides,
+        exercise.maxScore,
+      ),
+    };
   }
 
   async remove(id: string) {
