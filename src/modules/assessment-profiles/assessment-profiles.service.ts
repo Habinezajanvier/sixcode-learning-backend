@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -12,12 +13,14 @@ import {
   AssessmentProfileVersionEntity,
   TestCaseEntity,
 } from '@/database/models/assessment.models';
+import { ExerciseEntity } from '@/database/models/exercises.models';
 import { paginate } from '@/helpers/pagination.helper';
 import { findOneOrFail } from '@/helpers/repository.helper';
 import {
   assessmentRulesErrors,
   buildAssessmentSnapshot,
   profileRules,
+  resolveAssessmentRules,
   snapshotChecksum,
   testCaseErrors,
 } from './assessment-rules';
@@ -37,9 +40,12 @@ export class AssessmentProfilesService {
 
     @InjectRepository(AssessmentProfileVersionEntity)
     private readonly versionRepo: Repository<AssessmentProfileVersionEntity>,
+
+    @InjectRepository(ExerciseEntity)
+    private readonly exerciseRepo: Repository<ExerciseEntity>,
   ) {}
 
-  create(dto: CreateAssessmentProfileDto) {
+  async create(dto: CreateAssessmentProfileDto) {
     const profile = this.profileRepo.create(dto);
 
     this.assertValid(assessmentRulesErrors(profileRules(profile)));
@@ -83,24 +89,55 @@ export class AssessmentProfilesService {
 
   async update(id: string, dto: UpdateAssessmentProfileDto) {
     const profile = this.profileRepo.merge(await this.findById(id), dto);
-    const testCases = await this.testCaseRepo.findBy({
-      assessmentProfileId: id,
-    });
+    const rules = profileRules(profile);
+    const errors = assessmentRulesErrors(rules);
 
-    this.assertValid([
-      ...assessmentRulesErrors(profileRules(profile)),
-      ...testCases.flatMap((testCase) =>
-        testCaseErrors(testCase, profile.assessmentType).map(
-          (error) => `Test case "${testCase.title}": ${error}`,
+    if (!errors.length) {
+      const [testCases, exercises] = await Promise.all([
+        this.testCaseRepo.findBy({ assessmentProfileId: id }),
+        this.exerciseRepo.find({
+          select: { id: true, title: true, assessmentOverrides: true },
+          where: { assessmentProfileId: id },
+          order: { title: 'ASC' },
+        }),
+      ]);
+
+      errors.push(
+        ...testCases.flatMap((testCase) =>
+          testCaseErrors(testCase, profile.assessmentType).map(
+            (error) => `Test case "${testCase.title}": ${error}`,
+          ),
         ),
-      ),
-    ]);
+        ...exercises.flatMap((exercise) =>
+          assessmentRulesErrors(
+            resolveAssessmentRules(rules, exercise.assessmentOverrides ?? {}),
+          ).map((error) => `Exercise "${exercise.title}": ${error}`),
+        ),
+      );
+    }
+
+    this.assertValid(errors);
 
     return this.profileRepo.save(profile);
   }
 
   async remove(id: string) {
     const profile = await this.findById(id);
+    const [exercises, assessed] = await Promise.all([
+      this.exerciseRepo.countBy({ assessmentProfileId: id }),
+      this.versionRepo.existsBy({ assessmentProfileId: id }),
+    ]);
+
+    if (exercises) {
+      throw new ConflictException(
+        `The assessment profile is used by ${exercises} exercise${exercises === 1 ? '' : 's'}`,
+      );
+    }
+    if (assessed) {
+      throw new ConflictException(
+        'Submissions were assessed with this assessment profile, so it is kept for their history',
+      );
+    }
 
     await this.profileRepo.remove(profile);
   }

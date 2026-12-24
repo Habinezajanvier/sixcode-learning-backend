@@ -139,6 +139,12 @@ The schema follows the initial ERD, with these changes:
 - **Exercise languages.** An exercise can be solved in several languages, each backed by an execution profile, with exactly one default. Starter files are either shared by every language or belong to one language; a language file overrides a shared file with the same path.
 - **Execution settings.** An execution profile describes how code runs (provider, language and version, commands, limits, environment, network and sandbox rules). An exercise may tighten or relax the time and memory limits; `resolveExecutionSettings` merges the two.
 - **Assessment profiles** hold the grading rules (strategy, passing percentage, weighting, comparison, feedback visibility, manual review) and their test cases. An exercise can override some rules in `assessment_overrides`; its `max_score` is the maximum for every strategy.
+  - **Rules checked on every save:**
+    - function assessments compare structurally and output assessments compare text;
+    - manual grading needs manual review;
+    - `static_analysis` and `custom` assessments have no automated evaluator yet, so they need manual grading.
+  - **Changing a profile** is refused if it would break one of its test cases, or the overrides of an exercise that uses it. The error names each one.
+  - **Effective rules:** `GET /exercises/:id/assessment` (academy) returns the profile with the exercise's overrides applied.
 - **Assessment versions.** `assessment_profile_versions` stores an immutable snapshot of a profile and its enabled test cases. A new version is created only when the content changes (compared by checksum). Submissions and assessment results reference the version they were graded against, so editing or deleting test cases never changes past results.
 - **Grading records.** Profiles set how scores are rounded (`score_precision` of 0–2 decimals, `rounding_mode` of `half_up`, `down` or `up`), which is frozen in each version. `assessment_results.score` is the automatic score and never changes; the submission's `score` is the final score. `manual_reviews` holds reviews (one open review per assessment result; a completed review records the reviewer, score and time), and `score_adjustments` is an append-only record of authorised changes to a final score, with the reason and who made it.
 - **Submissions** keep the source, the language profile, and the execution and assessment settings resolved when they were made. Attempt numbers are unique per learner and exercise. The status follows a fixed lifecycle (`pending → queued → running → executed → assessing → accepted / rejected / awaiting_review`, plus `failed` and `cancelled`), changed only through `SubmissionsService.transition`, which applies each change at most once.
@@ -168,6 +174,7 @@ The schema follows the initial ERD, with these changes:
   - Removing content cascades down the hierarchy.
   - An exercise that has submissions, or that is used in a contest, cannot be deleted, so learner history is kept.
   - An execution or assessment profile that an exercise uses cannot be deleted.
+  - An assessment profile that submissions were assessed with is kept for their history.
 
 Not built yet: assessment grading, which will write `assessment_results` and mark exercises as passed; and contest scoring and finalisation.
 

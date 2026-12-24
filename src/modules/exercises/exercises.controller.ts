@@ -55,6 +55,12 @@ export class ExercisesController {
   }
 
   @Permissions(Permission.ACADEMY)
+  @Get(':id/assessment')
+  findAssessment(@Param('id', ParseUUIDPipe) id: string) {
+    return this.exercisesService.findAssessment(id);
+  }
+
+  @Permissions(Permission.ACADEMY)
   @Patch(':id')
   update(
     @Param('id', ParseUUIDPipe) id: string,

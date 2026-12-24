@@ -18,6 +18,7 @@ const TEXT_OUTPUT_TYPES = [
   AssessmentType.OUTPUT_MATCH,
   AssessmentType.TEST_SUITE,
 ];
+const AUTOMATED_TYPES = [...TEXT_OUTPUT_TYPES, AssessmentType.FUNCTION];
 
 type TestCaseFields = Pick<
   TestCaseEntity,
@@ -53,6 +54,14 @@ export function assessmentRulesErrors(rules: AssessmentRules): string[] {
     !rules.requiresManualReview
   ) {
     errors.push('Manual grading requires manual review');
+  }
+  if (
+    !AUTOMATED_TYPES.includes(rules.assessmentType) &&
+    rules.gradingStrategy !== GradingStrategy.MANUAL
+  ) {
+    errors.push(
+      `${rules.assessmentType} assessments have no automated evaluator yet, so they need manual grading`,
+    );
   }
 
   return errors;

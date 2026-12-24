@@ -44,6 +44,7 @@ export function assessmentProfilesService(db: DataSource) {
     db.getRepository(AssessmentProfileEntity),
     db.getRepository(TestCaseEntity),
     db.getRepository(AssessmentProfileVersionEntity),
+    db.getRepository(ExerciseEntity),
   );
 }
 

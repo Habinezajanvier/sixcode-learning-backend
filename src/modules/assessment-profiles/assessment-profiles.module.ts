@@ -6,6 +6,7 @@ import {
   AssessmentProfileVersionEntity,
   TestCaseEntity,
 } from '@/database/models/assessment.models';
+import { ExerciseEntity } from '@/database/models/exercises.models';
 import { AssessmentProfilesController } from './assessment-profiles.controller';
 import { AssessmentProfilesService } from './assessment-profiles.service';
 
@@ -15,6 +16,7 @@ import { AssessmentProfilesService } from './assessment-profiles.service';
       AssessmentProfileEntity,
       AssessmentProfileVersionEntity,
       TestCaseEntity,
+      ExerciseEntity,
     ]),
   ],
   controllers: [AssessmentProfilesController],

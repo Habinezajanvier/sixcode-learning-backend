@@ -101,6 +101,28 @@ describe('assessmentRulesErrors', () => {
       ),
     ).toEqual(['comparison.numericTolerance needs the structural mode']);
   });
+
+  it.each([AssessmentType.STATIC_ANALYSIS, AssessmentType.CUSTOM])(
+    'needs manual grading for %s assessments, which have no evaluator yet',
+    (assessmentType) => {
+      expect(
+        assessmentRulesErrors(profileRules(profile({ assessmentType }))),
+      ).toEqual([
+        `${assessmentType} assessments have no automated evaluator yet, so they need manual grading`,
+      ]);
+      expect(
+        assessmentRulesErrors(
+          profileRules(
+            profile({
+              assessmentType,
+              gradingStrategy: GradingStrategy.MANUAL,
+              requiresManualReview: true,
+            }),
+          ),
+        ),
+      ).toEqual([]);
+    },
+  );
 });
 
 describe('testCaseErrors', () => {
