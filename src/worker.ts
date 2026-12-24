@@ -3,7 +3,12 @@ import 'dotenv/config';
 import { NestFactory } from '@nestjs/core';
 
 import { logger } from './utils/logger';
-import { ExecutionWorkerRunner, WorkerModule } from './worker/worker.module';
+import { ExecutionWorkerRunner } from './worker/execution-worker.runner';
+import { WorkerModule } from './worker/worker.module';
+
+process.on('unhandledRejection', (reason) =>
+  logger.error(reason, { context: 'worker' }),
+);
 
 async function bootstrap() {
   const app = await NestFactory.createApplicationContext(WorkerModule);
@@ -14,4 +19,7 @@ async function bootstrap() {
   });
 }
 
-void bootstrap();
+bootstrap().catch((error: unknown) => {
+  logger.error(error, { context: 'worker' });
+  process.exit(1);
+});

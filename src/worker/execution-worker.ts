@@ -30,6 +30,7 @@ import {
   type RunOptions,
 } from '../modules/execution/run-execution';
 import type { MessageBus } from '../modules/messaging/message-bus';
+import { WorkerMetrics } from './worker-metrics';
 
 type Outcome =
   | { type: 'completed'; runs: CompletedRun[] }
@@ -41,25 +42,43 @@ export class ExecutionWorker {
     private readonly bus: MessageBus,
     readonly workerId = `${hostname()}:${process.pid}`,
     private readonly runOptions: Partial<RunOptions> = {},
+    readonly metrics = new WorkerMetrics(),
   ) {}
 
   async handleJob(body: unknown) {
     const job = await this.parse(body);
     if (!job) return;
-    const leaseMs = jobBudgetMs(job.settings, job.runs.length);
+
+    this.metrics.jobStarted();
+    try {
+      await this.run(job);
+    } finally {
+      this.metrics.jobFinished();
+    }
+  }
+
+  private async run(job: ExecutionJobMessage) {
+    const startedAt = Date.now();
 
     await this.report(job, {
       type: 'started',
-      startedAt: new Date().toISOString(),
-      leaseMs,
+      startedAt: new Date(startedAt).toISOString(),
+      leaseMs: jobBudgetMs(job.settings, job.runs.length),
     });
 
     const outcome = await this.execute(job);
+    const durationMs = Date.now() - startedAt;
 
     await this.report(job, {
       ...outcome,
       finishedAt: new Date().toISOString(),
     });
+
+    if (outcome.type === 'completed') {
+      this.metrics.jobCompleted(durationMs);
+    } else {
+      this.metrics.jobFailed(outcome.failure, durationMs);
+    }
   }
 
   async handleCleanup(body: unknown) {
@@ -101,6 +120,7 @@ export class ExecutionWorker {
           testCaseId: run.testCaseId,
           result,
         });
+        this.metrics.runFinished(result.status);
 
         if (result.status === ExecutionRunStatus.COMPILATION_ERROR) break;
       }
@@ -123,14 +143,17 @@ export class ExecutionWorker {
     references: string[],
   ) {
     for (const reference of references) {
-      await adapter.discard!({ provider: adapter.name, reference }).catch(
-        (error: unknown) =>
-          logger.warn('Could not discard a provider execution', {
-            provider: adapter.name,
-            reference,
-            error: error instanceof Error ? error.message : String(error),
-          }),
-      );
+      try {
+        await adapter.discard!({ provider: adapter.name, reference });
+        this.metrics.discarded(true);
+      } catch (error) {
+        this.metrics.discarded(false);
+        logger.warn('Could not discard a provider execution', {
+          provider: adapter.name,
+          reference,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
   }
 
@@ -145,18 +168,23 @@ export class ExecutionWorker {
       });
 
       const job = identity(body);
-      if (!job) throw error;
+      if (!job) {
+        this.metrics.jobRejected();
+        throw error;
+      }
 
+      const failure: ExecutionFailure = {
+        reason: ExecutionFailureReason.INVALID_JOB,
+        retryable: false,
+        message: error.message,
+        details: { problems: error.problems },
+      };
       await this.report(job, {
         type: 'failed',
         finishedAt: new Date().toISOString(),
-        failure: {
-          reason: ExecutionFailureReason.INVALID_JOB,
-          retryable: false,
-          message: error.message,
-          details: { problems: error.problems },
-        },
+        failure,
       });
+      this.metrics.jobFailed(failure);
       return null;
     }
   }

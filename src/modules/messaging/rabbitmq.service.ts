@@ -1,4 +1,4 @@
-import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, OnApplicationShutdown } from '@nestjs/common';
 import amqp, {
   type AmqpConnectionManager,
   type ChannelWrapper,
@@ -25,9 +25,11 @@ export function deliveryAttempt(message: ConsumeMessage) {
 }
 
 @Injectable()
-export class RabbitMqService implements MessageBus, OnModuleDestroy {
+export class RabbitMqService implements MessageBus, OnApplicationShutdown {
   private readonly connection: AmqpConnectionManager;
   private readonly channel: ChannelWrapper;
+  private inFlight = 0;
+  private readonly idleWaiters = new Set<() => void>();
 
   constructor(
     @Inject(RABBITMQ_SETTINGS) private readonly settings: RabbitMqSettings,
@@ -68,12 +70,52 @@ export class RabbitMqService implements MessageBus, OnModuleDestroy {
     return this.channel.waitForConnect();
   }
 
-  async onModuleDestroy() {
+  isConnected() {
+    return this.connection.isConnected();
+  }
+
+  async stopConsuming(timeoutMs: number) {
+    await this.channel.cancelAll();
+    if (!this.inFlight) return true;
+
+    let release!: () => void;
+    const idle = new Promise<boolean>((resolve) => {
+      release = () => resolve(true);
+      this.idleWaiters.add(release);
+    });
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), timeoutMs);
+    });
+
+    try {
+      return await Promise.race([idle, timeout]);
+    } finally {
+      clearTimeout(timer);
+      this.idleWaiters.delete(release);
+    }
+  }
+
+  async close() {
     await this.channel.close();
     await this.connection.close();
   }
 
+  onApplicationShutdown() {
+    return this.close();
+  }
+
   private async deliver(message: ConsumeMessage, handler: MessageHandler) {
+    this.inFlight++;
+    try {
+      await this.handle(message, handler);
+    } finally {
+      this.inFlight--;
+      if (!this.inFlight) this.idleWaiters.forEach((release) => release());
+    }
+  }
+
+  private async handle(message: ConsumeMessage, handler: MessageHandler) {
     let body: unknown;
     try {
       body = JSON.parse(message.content.toString('utf8'));

@@ -43,11 +43,32 @@ The profile also starts `judge0-purge`, which deletes Judge0 submissions older t
 
 Judge0's settings live in `docker/judge0/judge0.conf`. They are for development only, so change its passwords and `AUTHN_TOKEN` (and `JUDGE0_AUTH_TOKEN` to match) anywhere else. Judge0 1.13.1 sandboxes with cgroup v1. Docker Desktop and current Linux hosts use cgroup v2, so the config enforces time and memory limits per process instead. Its image is x86-only: on Apple Silicon it runs under emulation, which needs about 400 MB of address space. Programs given a lower memory limit fail with a `rosetta error`, so use profiles with at least 400 MB locally, and run real workloads on an x86-64 Linux host.
 
+### Execution worker
+
+The worker is a separate process built from the same image as the API: `node dist/worker.js` instead of `node dist/main.js`. It needs only RabbitMQ and Judge0, never the database or the API's secrets, so give it only the `RABBITMQ_*`, `JUDGE0_*` and `WORKER_*` variables. Run as many replicas as you need; each takes up to `WORKER_CONCURRENCY` jobs at a time.
+
+```bash
+docker compose --profile judge0 --profile worker up -d     # WORKER_REPLICAS=3 for more workers
+```
+
+- **Health and metrics.** Each worker serves HTTP on `WORKER_PORT` (3001). Keep this port internal.
+  - `GET /health` returns 200 while the worker is connected to RabbitMQ and taking jobs. It returns 503 while disconnected or shutting down.
+  - `GET /metrics` serves Prometheus metrics:
+    - jobs by outcome and failure reason;
+    - jobs in progress and job duration;
+    - runs by status;
+    - provider deletions;
+    - the broker connection.
+- **Shutdown.** On `SIGTERM` the worker stops taking jobs and waits up to `WORKER_SHUTDOWN_TIMEOUT_SECONDS` (120) for the jobs it has. Give the orchestrator a longer grace period: compose uses 130 seconds. Jobs still running at the deadline go back to the queue and run again; their results are applied once.
+- **Logs.** Set `LOGGER=console` in containers to log JSON lines to stdout.
+
 ## Project structure
 
 ```
 src/
 ├── main.ts                  bootstrap: global prefix, validation, CORS, Swagger
+├── worker.ts                execution worker bootstrap (no HTTP API, no database)
+├── worker/                  execution worker: job handling, health and metrics endpoint, shutdown
 ├── app.module.ts
 ├── common/                  enums, pagination DTOs, response envelope, exception filter, decorators
 ├── database/
@@ -160,7 +181,7 @@ Not built yet: assessment grading, which will write `assessment_results` and mar
 | `yarn lint` / `yarn format` | ESLint (with fixes) / Prettier |
 | `yarn test` | Unit tests |
 | `yarn test:integration` | Integration tests against the `DB_*_TEST` database (its schema is dropped and rebuilt); needs Node 24.9 or newer. `test/migrations/` checks each migration against data in the shape before it; the other suites run on the latest schema. The messaging suite also needs RabbitMQ at `RABBITMQ_URL_TEST` (default `amqp://sixcode:sixcode@localhost:5672`) |
-| `yarn test:judge0` | Runs programs on the Judge0 at `JUDGE0_URL` through the adapter, then a submission through RabbitMQ, a worker and Judge0 into the `DB_*_TEST` database, in the `sixcode-pipeline-test` vhost (start Judge0 and RabbitMQ first) |
+| `yarn test:judge0` | Runs programs on the Judge0 at `JUDGE0_URL` through the adapter, then a submission through RabbitMQ, a worker and Judge0 into the `DB_*_TEST` database, in the `sixcode-pipeline-test` vhost (start Judge0 and RabbitMQ first). With `PIPELINE_EXTERNAL_WORKER=1` it leaves the jobs to a running worker on that vhost instead of its own |
 | `yarn db:create` | Create the configured database if it does not exist |
 | `yarn migration:generate` | Generate a migration from entity changes |
 | `yarn migration:run` / `yarn migration:revert` | Apply or roll back migrations (`:prod` variants run from `dist/`) |

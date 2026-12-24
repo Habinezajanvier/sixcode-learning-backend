@@ -58,7 +58,7 @@ describe('RabbitMQ messaging', () => {
   });
 
   afterAll(async () => {
-    await service?.onModuleDestroy();
+    await service?.close();
     await inspector?.deleteQueue(queue);
     await inspector?.deleteQueue(deadLetterQueue(queue));
     await connection?.close();
@@ -129,5 +129,86 @@ describe('RabbitMQ messaging', () => {
     const message = await take(deadLetterQueue(queue));
 
     expect(message.properties.messageId).toBe('garbage');
+  });
+});
+
+describe('RabbitMQ draining', () => {
+  const queue = `test.${randomUUID()}`;
+  let service: RabbitMqService;
+  let connection: ChannelModel;
+  let inspector: Channel;
+
+  beforeAll(async () => {
+    service = new RabbitMqService(
+      {
+        url,
+        prefetch: 1,
+        deliveryLimit: 5,
+        publishTimeoutMs: 5000,
+        heartbeatSeconds: 30,
+      },
+      [queue],
+    );
+    await service.waitForConnect();
+    connection = await amqplib.connect(url);
+    inspector = await connection.createChannel();
+  });
+
+  afterAll(async () => {
+    await service?.close();
+    await inspector?.deleteQueue(queue);
+    await inspector?.deleteQueue(deadLetterQueue(queue));
+    await connection?.close();
+  });
+
+  const sleep = (ms: number) =>
+    new Promise((resolve) => setTimeout(resolve, ms));
+
+  it('reports the connection', () => {
+    expect(service.isConnected()).toBe(true);
+  });
+
+  it('waits for running handlers, then takes no more messages', async () => {
+    const seen: string[] = [];
+    let release!: () => void;
+
+    await service.consume(queue, (body) => {
+      seen.push((body as { kind: string }).kind);
+      return new Promise<void>((resolve) => (release = resolve));
+    });
+    await service.publish(queue, { kind: 'first' }, { messageId: 'first' });
+    await until(() => (seen.length ? true : undefined));
+
+    let stopped: boolean | undefined;
+    const stopping = service.stopConsuming(10_000).then((drained) => {
+      stopped = drained;
+      return drained;
+    });
+    await sleep(300);
+    expect(stopped).toBeUndefined();
+
+    release();
+    await expect(stopping).resolves.toBe(true);
+
+    await service.publish(queue, { kind: 'second' }, { messageId: 'second' });
+    await sleep(500);
+
+    expect(seen).toEqual(['first']);
+    await expect(inspector.checkQueue(queue)).resolves.toMatchObject({
+      messageCount: 1,
+      consumerCount: 0,
+    });
+  });
+
+  it('gives up waiting after the timeout', async () => {
+    let started = false;
+
+    await service.consume(queue, () => {
+      started = true;
+      return new Promise<void>(() => undefined);
+    });
+    await until(() => (started ? true : undefined));
+
+    await expect(service.stopConsuming(200)).resolves.toBe(false);
   });
 });

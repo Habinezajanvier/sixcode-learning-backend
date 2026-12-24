@@ -244,4 +244,78 @@ describe('ExecutionWorker', () => {
       await expect(worker.handleCleanup(cleanup)).resolves.toBeUndefined();
     });
   });
+
+  describe('metrics', () => {
+    const jobs = (worker: ExecutionWorker, labels: Record<string, string>) =>
+      worker.metrics.value('execution_worker_jobs_total', labels);
+
+    it('counts completed jobs and their runs', async () => {
+      const { worker } = setup();
+
+      await worker.handleJob(job);
+
+      expect(jobs(worker, { outcome: 'completed', reason: 'none' })).toBe(1);
+      expect(
+        worker.metrics.value('execution_worker_runs_total', {
+          status: ExecutionRunStatus.COMPLETED,
+        }),
+      ).toBe(2);
+      expect(worker.metrics.jobsInProgress).toBe(0);
+    });
+
+    it('counts failed jobs by reason and the executions they discarded', async () => {
+      const { worker } = setup(
+        new FakeExecutionProvider({
+          failOnSubmit: (_request, count) =>
+            count === 1
+              ? new ExecutionProviderError(
+                  ExecutionProvider.JUDGE0,
+                  ProviderErrorKind.UNAVAILABLE,
+                  'Judge0 is unreachable',
+                )
+              : null,
+        }),
+      );
+
+      await worker.handleJob(job);
+
+      expect(
+        jobs(worker, {
+          outcome: 'failed',
+          reason: ExecutionFailureReason.PROVIDER_ERROR,
+        }),
+      ).toBe(1);
+      expect(
+        worker.metrics.value('execution_worker_provider_discards_total', {
+          result: 'deleted',
+        }),
+      ).toBe(1);
+    });
+
+    it('counts invalid jobs', async () => {
+      const { worker } = setup();
+
+      await worker.handleJob({ ...job, runs: [] });
+      await worker.handleJob({ jobId: 'x' }).catch(() => undefined);
+
+      expect(
+        jobs(worker, {
+          outcome: 'failed',
+          reason: ExecutionFailureReason.INVALID_JOB,
+        }),
+      ).toBe(1);
+      expect(jobs(worker, { outcome: 'rejected', reason: 'invalid_job' })).toBe(
+        1,
+      );
+    });
+
+    it('releases the in-progress gauge when a report fails', async () => {
+      const { worker, bus } = setup();
+      bus.failPublishing = true;
+
+      await worker.handleJob(job).catch(() => undefined);
+
+      expect(worker.metrics.jobsInProgress).toBe(0);
+    });
+  });
 });
