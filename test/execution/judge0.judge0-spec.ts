@@ -6,6 +6,11 @@ import {
 } from '@/common/constants.common';
 import type { ExecutionSettings } from '@/database/models/execution.models';
 import type { SourceFile } from '@/database/models/submissions.models';
+import {
+  functionPayload,
+  functionResult,
+  withFunctionHarness,
+} from '@/modules/assessment/function-harness';
 import { buildExecutionRequest } from '@/modules/execution/execution-request';
 import { Judge0Adapter } from '@/modules/execution/judge0/judge0.adapter';
 import { Judge0Client } from '@/modules/execution/judge0/judge0.client';
@@ -148,4 +153,46 @@ describe('Judge0 (live)', () => {
       adapter.checkLimits(executionSettings({ timeout: 60_000 })),
     ).resolves.toEqual(['timeout must be at most 20000 ms on this Judge0']);
   });
+
+  it.each([
+    [
+      'Python',
+      { language: 'python', providerLanguageKey: '71', entryPoint: 'main.py' },
+      'def add(a, b):\n    print("working")\n    return {"sum": a + b}',
+    ],
+    [
+      'JavaScript',
+      {
+        language: 'javascript',
+        providerLanguageKey: '63',
+        entryPoint: 'main.js',
+        memoryLimit: 1000,
+      },
+      'const add = (a, b) => { console.log("working"); return { sum: a + b }; };',
+    ],
+  ])(
+    'returns the value of a %s function',
+    async (_language, overrides, source) => {
+      const settings = executionSettings({ memoryLimit: 500, ...overrides });
+      const files = withFunctionHarness(settings, [
+        { path: settings.entryPoint!, content: source },
+      ]);
+      const { result } = await runExecution(
+        adapter,
+        buildExecutionRequest(
+          'live',
+          settings,
+          files,
+          functionPayload({ functionName: 'add', arguments: [2, 3] }),
+        ),
+        { deadlineMs: 120_000, pollIntervalMs: 1000 },
+      );
+
+      expect(result.status).toBe(ExecutionRunStatus.COMPLETED);
+      expect(functionResult(result.stdout)).toEqual({
+        returned: true,
+        value: { sum: 5 },
+      });
+    },
+  );
 });

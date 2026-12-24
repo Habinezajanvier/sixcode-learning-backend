@@ -10,6 +10,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
   Query,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
@@ -20,6 +21,7 @@ import { PaginationDto } from '@/common/pagination.dto';
 import { AssessmentProfilesService } from './assessment-profiles.service';
 import { CreateAssessmentProfileDto } from './dto/create-assessment-profile.dto';
 import { GetAssessmentProfilesDto } from './dto/get-assessment-profiles.dto';
+import { ReorderTestCasesDto } from './dto/reorder-test-cases.dto';
 import { CreateTestCaseDto, UpdateTestCaseDto } from './dto/test-case.dto';
 import { UpdateAssessmentProfileDto } from './dto/update-assessment-profile.dto';
 
@@ -82,6 +84,14 @@ export class AssessmentProfilesController {
     @Body() dto: CreateTestCaseDto,
   ) {
     return this.assessmentProfilesService.addTestCase(id, dto);
+  }
+
+  @Put(':id/test-cases/order')
+  reorderTestCases(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ReorderTestCasesDto,
+  ) {
+    return this.assessmentProfilesService.reorderTestCases(id, dto);
   }
 
   @Patch(':id/test-cases/:testCaseId')

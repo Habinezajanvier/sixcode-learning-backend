@@ -17,6 +17,7 @@ import {
   resolveAssessmentSettings,
   snapshotChecksum,
   testCaseErrors,
+  weightErrors,
 } from './assessment-rules';
 
 const text = { mode: ComparisonMode.TRIMMED, caseSensitive: true };
@@ -126,6 +127,42 @@ describe('assessmentRulesErrors', () => {
 });
 
 describe('testCaseErrors', () => {
+  it.each([
+    [AssessmentType.OUTPUT_MATCH, TestType.UNIT, 'output'],
+    [AssessmentType.TEST_SUITE, TestType.INTEGRATION, 'output'],
+    [AssessmentType.STATIC_ANALYSIS, TestType.OUTPUT, 'static'],
+  ])(
+    'refuses a test type that %s assessments do not run',
+    (assessmentType, testType, expected) => {
+      expect(testCaseErrors(testCase({ testType }), assessmentType)).toContain(
+        `testType must be ${expected} for ${assessmentType} assessments`,
+      );
+    },
+  );
+
+  it('refuses an output test case in a function assessment', () => {
+    expect(
+      testCaseErrors(
+        testCase({
+          input: null,
+          expectedOutput: null,
+          invocation: { functionName: 'add', arguments: [1, 2] },
+          expectedResult: { value: 3 },
+        }),
+        AssessmentType.FUNCTION,
+      ),
+    ).toEqual(['testType must be unit for function assessments']);
+  });
+
+  it('accepts any test type in a custom assessment', () => {
+    expect(
+      testCaseErrors(
+        testCase({ testType: TestType.INTEGRATION }),
+        AssessmentType.CUSTOM,
+      ),
+    ).toEqual([]);
+  });
+
   it('accepts an output test case, including an empty expected output', () => {
     expect(testCaseErrors(testCase(), AssessmentType.OUTPUT_MATCH)).toEqual([]);
     expect(
@@ -160,6 +197,7 @@ describe('testCaseErrors', () => {
     expect(
       testCaseErrors(
         testCase({
+          testType: TestType.UNIT,
           input: null,
           expectedOutput: null,
           invocation: { functionName: 'find', arguments: [[1, 2], 5] },
@@ -173,7 +211,11 @@ describe('testCaseErrors', () => {
   it('requires an invocation and an expected value for function assessments', () => {
     expect(
       testCaseErrors(
-        testCase({ invocation: null, expectedResult: null }),
+        testCase({
+          testType: TestType.UNIT,
+          invocation: null,
+          expectedResult: null,
+        }),
         AssessmentType.FUNCTION,
       ),
     ).toEqual([
@@ -196,7 +238,11 @@ describe('testCaseErrors', () => {
   });
 
   it('leaves custom and static analysis test cases to their strategy', () => {
-    const bare = testCase({ input: null, expectedOutput: null });
+    const bare = testCase({
+      testType: TestType.STATIC,
+      input: null,
+      expectedOutput: null,
+    });
 
     expect(testCaseErrors(bare, AssessmentType.CUSTOM)).toEqual([]);
     expect(testCaseErrors(bare, AssessmentType.STATIC_ANALYSIS)).toEqual([]);
@@ -287,5 +333,26 @@ describe('buildAssessmentSnapshot', () => {
     );
 
     expect(after).toBe(before);
+  });
+});
+
+describe('weightErrors', () => {
+  const test = (weight: number, isEnabled = true) => ({ weight, isEnabled });
+  const message =
+    'A weighted profile needs at least one enabled test case with a positive weight';
+
+  it('needs a positive weight among the enabled test cases', () => {
+    expect(weightErrors(true, [test(0), test(0)])).toEqual([message]);
+    expect(weightErrors(true, [test(0), test(3, false)])).toEqual([message]);
+    expect(weightErrors(true, [test(0), test(0.5)])).toEqual([]);
+  });
+
+  it('ignores weights when the profile is not weighted', () => {
+    expect(weightErrors(false, [test(0)])).toEqual([]);
+  });
+
+  it('accepts a profile without enabled test cases yet', () => {
+    expect(weightErrors(true, [])).toEqual([]);
+    expect(weightErrors(true, [test(0, false)])).toEqual([]);
   });
 });

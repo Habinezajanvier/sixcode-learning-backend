@@ -3,14 +3,18 @@ import {
   SubmissionFailureReason,
   TestType,
 } from '@/common/constants.common';
-import type { AssessmentSnapshot } from '@/database/models/assessment.models';
+import type {
+  AssessmentSnapshot,
+  TestCaseSnapshot,
+} from '@/database/models/assessment.models';
+import { functionPayload } from '../assessment/function-harness';
 import type { PlannedRun } from '../execution/execution-messages';
 
 const MAX_RETRY_DELAY_MS = 10 * 60_000;
 
 export function planRuns(snapshot: AssessmentSnapshot | null): PlannedRun[] {
   const testCases = (snapshot?.testCases ?? [])
-    .filter((testCase) => testCase.testType === TestType.OUTPUT)
+    .filter((testCase) => runInput(testCase) !== undefined)
     .sort((a, b) => a.position - b.position);
 
   if (!testCases.length) {
@@ -28,10 +32,19 @@ export function planRuns(snapshot: AssessmentSnapshot | null): PlannedRun[] {
   return testCases.map((testCase, position) => ({
     position,
     testCaseId: testCase.id,
-    stdin: testCase.input,
+    stdin: runInput(testCase)!,
     timeLimit: testCase.timeLimit,
     memoryLimit: testCase.memoryLimit,
   }));
+}
+
+function runInput(testCase: TestCaseSnapshot) {
+  if (testCase.testType === TestType.OUTPUT) return testCase.input;
+  if (testCase.testType === TestType.UNIT && testCase.invocation) {
+    return functionPayload(testCase.invocation);
+  }
+
+  return undefined;
 }
 
 export function retryDelayMs(attempt: number, baseMs: number) {

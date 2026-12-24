@@ -7,11 +7,14 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 
 import {
+  AssessmentType,
   ExerciseVisibility,
   PublicationStatus,
   SubmissionContext,
   SubmissionStatus,
 } from '@/common/constants.common';
+import type { AssessmentSnapshot } from '@/database/models/assessment.models';
+import type { ExecutionSettings } from '@/database/models/execution.models';
 import {
   ExerciseEntity,
   ExerciseLanguageEntity,
@@ -22,7 +25,14 @@ import {
 } from '@/database/models/submissions.models';
 import { paginate } from '@/helpers/pagination.helper';
 import { findOneOrFail } from '@/helpers/repository.helper';
-import { resolveAssessmentSettings } from '../assessment-profiles/assessment-rules';
+import {
+  isAutomatedAssessment,
+  resolveAssessmentSettings,
+} from '../assessment-profiles/assessment-rules';
+import {
+  functionHarnessErrors,
+  withFunctionHarness,
+} from '../assessment/function-harness';
 import { AssessmentProfilesService } from '../assessment-profiles/assessment-profiles.service';
 import { ExecutionJobsService } from '../execution-jobs/execution-jobs.service';
 import { resolveExecutionSettings } from '../execution-profiles/execution-settings';
@@ -134,7 +144,14 @@ export class SubmissionsService {
       language.executionProfile,
       exercise,
     );
-    const problems = executionRequestErrors(executionSettings, sourceSnapshot);
+    const problems = [
+      ...executionRequestErrors(executionSettings, sourceSnapshot),
+      ...assessmentProblems(
+        assessmentVersion?.snapshot,
+        executionSettings,
+        sourceSnapshot,
+      ),
+    ];
 
     if (problems.length) throw new BadRequestException(problems);
 
@@ -249,4 +266,23 @@ export class SubmissionsService {
 
     return language;
   }
+}
+
+function assessmentProblems(
+  snapshot: AssessmentSnapshot | undefined,
+  settings: ExecutionSettings,
+  files: SourceFile[],
+): string[] {
+  if (!snapshot) return [];
+
+  const { assessmentType } = snapshot.rules;
+  if (isAutomatedAssessment(assessmentType) && !snapshot.testCases.length) {
+    return ['This exercise has no test cases yet'];
+  }
+  if (assessmentType !== AssessmentType.FUNCTION) return [];
+
+  const harnessErrors = functionHarnessErrors(settings, files);
+  return harnessErrors.length
+    ? harnessErrors
+    : executionRequestErrors(settings, withFunctionHarness(settings, files));
 }

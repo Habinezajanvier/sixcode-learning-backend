@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 
 import {
+  AssessmentType,
   ExecutionFailureReason,
   ExecutionJobStatus,
   ExecutionProvider,
@@ -15,6 +16,7 @@ import {
 } from '@/database/models/execution.models';
 import { SubmissionEntity } from '@/database/models/submissions.models';
 import { logger } from '@/utils/logger';
+import { withFunctionHarness } from '../assessment/function-harness';
 import {
   type CompletedRun,
   type ExecutionCleanupMessage,
@@ -377,7 +379,13 @@ export class ExecutionJobsService {
       attempt: job.attempt,
       correlationId: job.correlationId,
       settings: submission.executionSettings!,
-      files: submission.sourceSnapshot,
+      files:
+        version?.snapshot.rules.assessmentType === AssessmentType.FUNCTION
+          ? withFunctionHarness(
+              submission.executionSettings!,
+              submission.sourceSnapshot,
+            )
+          : submission.sourceSnapshot,
       runs: planRuns(version?.snapshot ?? null),
     };
   }

@@ -35,6 +35,29 @@ function testCase(overrides: Partial<TestCaseSnapshot>): TestCaseSnapshot {
 }
 
 describe('planRuns', () => {
+  it('runs each function test with its call on stdin', () => {
+    const snapshot = {
+      testCases: [
+        testCase({
+          id: 'sum',
+          testType: TestType.UNIT,
+          invocation: { functionName: 'add', arguments: [1, [2]] },
+          timeLimit: 300,
+        }),
+      ],
+    } as AssessmentSnapshot;
+
+    expect(planRuns(snapshot)).toEqual([
+      {
+        position: 0,
+        testCaseId: 'sum',
+        stdin: '{"function":"add","arguments":[1,[2]]}',
+        timeLimit: 300,
+        memoryLimit: null,
+      },
+    ]);
+  });
+
   it('runs the program once without input when there are no output tests', () => {
     expect(planRuns(null)).toEqual([
       {

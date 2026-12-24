@@ -41,7 +41,7 @@ yarn test:judge0            # runs real programs through the adapter and the ful
 
 The profile also starts `judge0-purge`, which deletes Judge0 submissions older than `JUDGE0_RETENTION_DAYS` (7 by default) every hour. Run one pass by hand with `docker compose --profile judge0 run --rm judge0-purge --once`.
 
-Judge0's settings live in `docker/judge0/judge0.conf`. They are for development only, so change its passwords and `AUTHN_TOKEN` (and `JUDGE0_AUTH_TOKEN` to match) anywhere else. Judge0 1.13.1 sandboxes with cgroup v1. Docker Desktop and current Linux hosts use cgroup v2, so the config enforces time and memory limits per process instead. Its image is x86-only: on Apple Silicon it runs under emulation, which needs about 400 MB of address space. Programs given a lower memory limit fail with a `rosetta error`, so use profiles with at least 400 MB locally, and run real workloads on an x86-64 Linux host.
+Judge0's settings live in `docker/judge0/judge0.conf`. They are for development only, so change its passwords and `AUTHN_TOKEN` (and `JUDGE0_AUTH_TOKEN` to match) anywhere else. Judge0 1.13.1 sandboxes with cgroup v1. Docker Desktop and current Linux hosts use cgroup v2, so the config enforces time and memory limits per process instead. Its image is x86-only: on Apple Silicon it runs under emulation, which needs about 400 MB of address space. Programs given a lower memory limit fail with a `rosetta error`, so use profiles with at least 400 MB locally, and run real workloads on an x86-64 Linux host. These per-process limits cap the address space a program may reserve, not the memory it uses. Node.js reserves far more than it uses and needs a limit of about 1 GB to start (below that it hangs until the wall-clock limit), so the local maximum is 2 GB and JavaScript profiles need at least 1000 MB. A program can therefore really use up to its limit; the platform still marks runs whose measured memory exceeds the profile's limit. On an x86-64 Linux host with cgroup v1, Judge0 limits real memory and Node.js runs with ordinary limits.
 
 ### Execution worker
 
@@ -145,11 +145,36 @@ The schema follows the initial ERD, with these changes:
     - `static_analysis` and `custom` assessments have no automated evaluator yet, so they need manual grading.
   - **Changing a profile** is refused if it would break one of its test cases, or the overrides of an exercise that uses it. The error names each one.
   - **Effective rules:** `GET /exercises/:id/assessment` (academy) returns the profile with the exercise's overrides applied.
+- **Test cases** belong to an assessment profile.
+  - **Test type:** each test's type must be one its assessment runs:
+    - `output` for `output_match` and `test_suite`;
+    - `unit` for `function`;
+    - `static` for `static_analysis`;
+    - any type for manually graded `custom` assessments.
+  - **Order:** `PUT /assessment-profiles/:id/test-cases/order` sets the execution order of all of a profile's test cases at once.
+  - **Weights are relative.** In a weighted profile a test case is worth its weight ÷ the total enabled weight × the exercise's `max_score`, so a profile can be reused for exercises worth different marks. At least one enabled test case must have a positive weight. Without weighting, every test case counts equally.
+  - **Disabled** test cases are kept but never run.
+  - **Function tests** (`unit`) call a learner function, in Python or JavaScript.
+    - The platform appends a small harness to the entry file. The harness reads the call from stdin and prints the JSON return value on a marked line, so the learner's own prints don't interfere.
+    - Submitting a function exercise in another language, or with a custom run command, is refused.
+  - **Learner view:** `GET /exercises/:id/test-cases` shows learners the visible, enabled test cases of an exercise they can see. Hidden test cases are only counted; their input and expected output are never sent.
 - **Assessment versions.** `assessment_profile_versions` stores an immutable snapshot of a profile and its enabled test cases. A new version is created only when the content changes (compared by checksum). Submissions and assessment results reference the version they were graded against, so editing or deleting test cases never changes past results.
 - **Grading records.** Profiles set how scores are rounded (`score_precision` of 0–2 decimals, `rounding_mode` of `half_up`, `down` or `up`), which is frozen in each version. `assessment_results.score` is the automatic score and never changes; the submission's `score` is the final score. `manual_reviews` holds reviews (one open review per assessment result; a completed review records the reviewer, score and time), and `score_adjustments` is an append-only record of authorised changes to a final score, with the reason and who made it.
 - **Submissions** keep the source, the language profile, and the execution and assessment settings resolved when they were made. Attempt numbers are unique per learner and exercise. The status follows a fixed lifecycle (`pending → queued → running → executed → assessing → accepted / rejected / awaiting_review`, plus `failed` and `cancelled`), changed only through `SubmissionsService.transition`, which applies each change at most once.
 - **Exercise visibility.** `public` exercises appear in the catalogue and accept practice submissions; `contest_only` exercises are reachable only through a contest.
 - **Contests.** The client sets when a contest starts and ends. Each participant's clock starts at the contest start, or when they register if that is later. An optional `duration_minutes` makes their `deadline_at` the clock start plus the duration, never later than the contest end; without it the deadline is the contest end. Rescheduling a contest moves its participants' clocks, and leaving and registering again keeps the original clock. A private contest has an `invite_code`, shared as a link (`GET /contests/invitations/:code`), which academy users can rotate to retire the old link; learners register with it. A contest can limit submissions per exercise and choose its late-submission policy: `accept_unscored` (the default) records late submissions without scoring them, `reject` refuses them. Each contest exercise can pin an assessment profile version. Contest submissions are numbered per participant and exercise. Best exercise scores record when they were achieved, and results record `last_improved_at`, which breaks ties in favour of whoever reached the score first.
+- **Assessment** (`src/modules/assessment`) evaluates an executed submission against the test cases frozen in its assessment version.
+  - **Comparison:** a test case's own setting wins over the exercise's and the profile's.
+    - `exact` compares byte for byte, `trimmed` ignores surrounding whitespace, and `whitespace_insensitive` treats every run of whitespace as one space. Each can also ignore case.
+    - `structural` compares returned values deeply: key order is ignored, array order is not, and numbers may differ by `numericTolerance`.
+  - **Test outcomes:**
+    - `passed`;
+    - `failed`, with a reason: wrong answer, compilation, runtime, time, memory or output limit;
+    - `skipped`, after an earlier failure when the profile stops on the first failure;
+    - `error`, for platform problems, which never count as a wrong answer and flag the whole assessment as an infrastructure error.
+  - **Manual types:** `custom` and `static_analysis` tests are left to a reviewer.
+  - **Not shown:** wrong-answer messages never include the expected result.
+  - **No test cases:** submitting to an automatically assessed exercise without test cases is refused.
 - **Grading is final.** An accepted or rejected submission cannot be graded again; corrections go through `score_adjustments`.
 - **Execution tracking.** An `execution_jobs` row is one attempt at running a submission; at most one job per submission is queued or running. `execution_runs` stores one normalised result per test case.
 - **Execution jobs.** Untrusted code never runs in the API process:
@@ -176,7 +201,7 @@ The schema follows the initial ERD, with these changes:
   - An execution or assessment profile that an exercise uses cannot be deleted.
   - An assessment profile that submissions were assessed with is kept for their history.
 
-Not built yet: assessment grading, which will write `assessment_results` and mark exercises as passed; and contest scoring and finalisation.
+Not built yet: grading the evaluated tests into a score (writing `assessment_results` and marking exercises as passed) and running assessment automatically after execution; and contest scoring and finalisation.
 
 ## Scripts
 
