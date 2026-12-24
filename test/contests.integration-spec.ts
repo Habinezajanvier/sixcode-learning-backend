@@ -1,4 +1,8 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
 import {
@@ -367,6 +371,54 @@ describe('contests', () => {
           .getRepository(ContestSubmissionEntity)
           .countBy({ contestParticipantId: participant.id }),
       ).toBe(0);
+    });
+
+    it('returns the original contest submission for a repeated key, even after the contest ends', async () => {
+      const contestId = await createContest({ submission_limit: 1 });
+      const contestExerciseId = await addExercise(contestId);
+      await participation.register('retrying', contestId);
+      const request = { contestExerciseId, sourceSnapshot: source };
+
+      const first = await participation.submit(
+        'retrying',
+        contestId,
+        request,
+        'contest-key',
+      );
+      await db.query(`UPDATE contests SET status = 'ended' WHERE id = $1`, [
+        contestId,
+      ]);
+      const again = await participation.submit(
+        'retrying',
+        contestId,
+        request,
+        'contest-key',
+      );
+
+      expect(again.id).toBe(first.id);
+      expect(again.submissionId).toBe(first.submissionId);
+    });
+
+    it('refuses a key reused for another contest exercise', async () => {
+      const contestId = await createContest();
+      const first = await addExercise(contestId);
+      const second = await addExercise(contestId, ids.public);
+      await participation.register('mixing', contestId);
+      await participation.submit(
+        'mixing',
+        contestId,
+        { contestExerciseId: first, sourceSnapshot: source },
+        'mixed-key',
+      );
+
+      await expect(
+        participation.submit(
+          'mixing',
+          contestId,
+          { contestExerciseId: second, sourceSnapshot: source },
+          'mixed-key',
+        ),
+      ).rejects.toThrow(ConflictException);
     });
 
     it('keeps contest-only exercises out of practice', async () => {

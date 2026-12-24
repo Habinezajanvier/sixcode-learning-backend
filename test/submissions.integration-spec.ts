@@ -1,6 +1,8 @@
+import { ConflictException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
 import { SubmissionStatus } from '@/common/constants.common';
+import { QUEUES } from '@/modules/execution/execution-messages';
 import { SubmissionEntity } from '@/database/models/submissions.models';
 import { SubmissionsService } from '@/modules/submissions/submissions.service';
 import {
@@ -8,6 +10,7 @@ import {
   insert as insertRow,
   latestDataSource,
 } from './support/database';
+import { InMemoryMessageBus } from './support/message-bus';
 import { seedModule } from './support/seed';
 import { submissionsService } from './support/services';
 
@@ -159,6 +162,146 @@ describe('submissions', () => {
       await expect(
         create('a', { exerciseLanguageId: otherLanguage }),
       ).rejects.toThrow('This language is not available for the exercise');
+    });
+  });
+
+  describe('idempotency', () => {
+    let bus: InMemoryMessageBus;
+    let idempotent: SubmissionsService;
+
+    beforeEach(() => {
+      bus = new InMemoryMessageBus();
+      idempotent = submissionsService(db, bus);
+    });
+
+    const createWithKey = (learner: string, key: string, files = source) =>
+      idempotent.create(
+        learner,
+        { exerciseId: ids.exercise, sourceSnapshot: files },
+        key,
+      );
+
+    it('returns the original submission for a repeated key', async () => {
+      const first = await createWithKey('retry', 'key-1');
+      const again = await createWithKey('retry', 'key-1');
+
+      expect(again.id).toBe(first.id);
+      expect(again.attemptNumber).toBe(first.attemptNumber);
+      expect(bus.on(QUEUES.JOBS)).toHaveLength(1);
+      await expect(
+        db
+          .getRepository(SubmissionEntity)
+          .countBy({ learnerReference: 'retry' }),
+      ).resolves.toBe(1);
+    });
+
+    it('creates one submission for concurrent requests with the same key', async () => {
+      const created = await Promise.all(
+        Array.from({ length: 4 }, () => createWithKey('racing', 'key-2')),
+      );
+
+      expect(new Set(created.map((item) => item.id)).size).toBe(1);
+      await expect(
+        db
+          .getRepository(SubmissionEntity)
+          .countBy({ learnerReference: 'racing' }),
+      ).resolves.toBe(1);
+    });
+
+    it('refuses a key reused for a different submission', async () => {
+      await createWithKey('reuse', 'key-3');
+
+      await expect(
+        createWithKey('reuse', 'key-3', [
+          { path: 'main.py', content: 'print(1)' },
+        ]),
+      ).rejects.toThrow(
+        new ConflictException(
+          'This Idempotency-Key was already used for a different submission',
+        ),
+      );
+    });
+
+    it('refuses a key reused with another language', async () => {
+      const node = await insert(
+        `INSERT INTO execution_profiles (name, runtime_type, provider, language, provider_language_key, execution_mode, time_limit, timeout, memory_limit, cpu_limit)
+         VALUES ('Node replay', 'container', 'judge0', 'javascript', '63', 'batch', 2000, 10000, 256, 1000)`,
+      );
+      const javascript = await insert(
+        `INSERT INTO exercise_languages (exercise_id, execution_profile_id, is_default) VALUES ($1, $2, false)`,
+        [ids.exercise, node],
+      );
+      const [{ id: python }] = await db.query<{ id: string }[]>(
+        `SELECT id FROM exercise_languages WHERE exercise_id = $1 AND is_default`,
+        [ids.exercise],
+      );
+      const request = (exerciseLanguageId?: string) =>
+        idempotent.create(
+          'polyglot',
+          {
+            exerciseId: ids.exercise,
+            exerciseLanguageId,
+            sourceSnapshot: source,
+          },
+          'language-key',
+        );
+
+      const first = await request();
+
+      await expect(request(python)).resolves.toMatchObject({ id: first.id });
+      await expect(request(javascript)).rejects.toThrow(
+        new ConflictException(
+          'This Idempotency-Key was already used for a different submission',
+        ),
+      );
+      await db.query(`DELETE FROM exercise_languages WHERE id = $1`, [
+        javascript,
+      ]);
+    });
+
+    it('scopes keys to the learner', async () => {
+      const mine = await createWithKey('learner-x', 'shared-key');
+      const theirs = await createWithKey('learner-y', 'shared-key');
+
+      expect(theirs.id).not.toBe(mine.id);
+    });
+  });
+
+  describe('retrieval', () => {
+    it('shows the language, execution status and assessment state', async () => {
+      const created = await create('reader');
+
+      const found = await service.findOne('reader', created.id);
+
+      expect(found).toMatchObject({
+        id: created.id,
+        status: SubmissionStatus.QUEUED,
+        executionProfile: { language: 'python' },
+        execution: { status: 'queued', startedAt: null, completedAt: null },
+        contest: null,
+        assessment: null,
+      });
+      const body = JSON.parse(JSON.stringify(found)) as object;
+      expect(body).not.toHaveProperty('learnerReference');
+      expect(body).not.toHaveProperty('executionSettings');
+      expect(body).not.toHaveProperty('idempotencyKey');
+
+      const list = await service.findAll('reader', { page: 1, limit: 10 });
+      expect(list.items[0]).toMatchObject({
+        id: created.id,
+        executionProfile: { language: 'python' },
+      });
+      expect(JSON.parse(JSON.stringify(list.items[0]))).not.toHaveProperty(
+        'sourceSnapshot',
+      );
+    });
+
+    it('hides other learners submissions', async () => {
+      const created = await create('owner');
+
+      await expect(service.findOne('intruder', created.id)).rejects.toThrow(
+        'Submission not found',
+      );
     });
   });
 

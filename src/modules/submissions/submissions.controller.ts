@@ -7,8 +7,9 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
+import { ApiHeader, ApiTags } from '@nestjs/swagger';
 
+import { IdempotencyKey } from '@/common/decorators/idempotency-key.decorator';
 import { CurrentUser } from '@/common/decorators/user.decorator';
 import { CreateSubmissionDto } from './dto/create-submission.dto';
 import { GetSubmissionsDto } from './dto/get-submissions.dto';
@@ -20,8 +21,18 @@ export class SubmissionsController {
   constructor(private readonly submissionsService: SubmissionsService) {}
 
   @Post()
-  create(@CurrentUser('id') learner: string, @Body() dto: CreateSubmissionDto) {
-    return this.submissionsService.create(learner, dto);
+  @ApiHeader({
+    name: 'Idempotency-Key',
+    required: false,
+    description:
+      'Repeating a request with the same key returns the original submission',
+  })
+  create(
+    @CurrentUser('id') learner: string,
+    @Body() dto: CreateSubmissionDto,
+    @IdempotencyKey() idempotencyKey?: string,
+  ) {
+    return this.submissionsService.create(learner, dto, idempotencyKey);
   }
 
   @Get()
