@@ -48,6 +48,12 @@ describe('parseJobMessage', () => {
     expect(parseJobMessage(job)).toBe(job);
   });
 
+  it('accepts a job that stops on the first failed run', () => {
+    expect(parseJobMessage({ ...job, stopOnFailure: true })).toMatchObject({
+      stopOnFailure: true,
+    });
+  });
+
   it.each([
     ['an unknown version', { version: 2 }, 'unsupported version'],
     ['a job id that is not a UUID', { jobId: 'x' }, 'jobId must be a UUID'],
@@ -72,6 +78,11 @@ describe('parseJobMessage', () => {
       'a malformed run',
       { runs: [{ position: 0, testCaseId: 'x', stdin: null }] },
       'runs[0] is malformed',
+    ],
+    [
+      'a stopOnFailure that is not a boolean',
+      { stopOnFailure: 'yes' },
+      'stopOnFailure must be a boolean',
     ],
   ])('rejects %s', (_case, change, problem) => {
     expect(() => parseJobMessage({ ...job, ...change })).toThrow(

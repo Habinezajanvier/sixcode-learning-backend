@@ -362,6 +362,7 @@ export class ExecutionJobsService {
           id: true,
           sourceSnapshot: true,
           executionSettings: true,
+          assessmentSettings: true,
           assessmentProfileVersionId: true,
         },
       },
@@ -371,6 +372,16 @@ export class ExecutionJobsService {
           id: submission.assessmentProfileVersionId,
         })
       : null;
+    const program =
+      version?.snapshot.rules.assessmentType === AssessmentType.FUNCTION
+        ? withFunctionHarness(
+            submission.executionSettings!,
+            submission.sourceSnapshot,
+          )
+        : {
+            settings: submission.executionSettings!,
+            files: submission.sourceSnapshot,
+          };
 
     return {
       version: MESSAGE_VERSION,
@@ -378,15 +389,9 @@ export class ExecutionJobsService {
       submissionId: submission.id,
       attempt: job.attempt,
       correlationId: job.correlationId,
-      settings: submission.executionSettings!,
-      files:
-        version?.snapshot.rules.assessmentType === AssessmentType.FUNCTION
-          ? withFunctionHarness(
-              submission.executionSettings!,
-              submission.sourceSnapshot,
-            )
-          : submission.sourceSnapshot,
+      ...program,
       runs: planRuns(version?.snapshot ?? null),
+      stopOnFailure: submission.assessmentSettings?.stopOnFirstFailure ?? false,
     };
   }
 

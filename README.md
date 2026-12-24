@@ -154,8 +154,11 @@ The schema follows the initial ERD, with these changes:
   - **Order:** `PUT /assessment-profiles/:id/test-cases/order` sets the execution order of all of a profile's test cases at once.
   - **Weights are relative.** In a weighted profile a test case is worth its weight ÷ the total enabled weight × the exercise's `max_score`, so a profile can be reused for exercises worth different marks. At least one enabled test case must have a positive weight. Without weighting, every test case counts equally.
   - **Disabled** test cases are kept but never run.
+  - **Limit:** each profile sets `max_test_cases` (1–1000, 100 by default), the most enabled test cases it can have. Adding or enabling one past the limit is refused, and so is lowering the limit below the enabled test cases. Profile and test case changes lock the profile row, so concurrent edits can't break the limit or the weights.
   - **Function tests** (`unit`) call a learner function, in Python or JavaScript.
-    - The platform appends a small harness to the entry file. The harness reads the call from stdin and prints the JSON return value on a marked line, so the learner's own prints don't interfere.
+    - A small harness reads the call from stdin before any learner code runs, then prints the JSON return value on a marked line, so the learner's own prints don't interfere. Learner code that reads stdin gets an empty input.
+    - Python runs through a separate `__sixcode_harness__.py` entry file (a reserved name) that loads the learner's entry file as a module: `if __name__ == "__main__":` blocks don't run, sibling modules can be imported, and tracebacks show the learner's own file and lines.
+    - JavaScript gets one statement on the entry file's first line (after any shebang or `'use strict'`, so strict mode is kept and line numbers don't move) and the call appended at the end.
     - Submitting a function exercise in another language, or with a custom run command, is refused.
   - **Learner view:** `GET /exercises/:id/test-cases` shows learners the visible, enabled test cases of an exercise they can see. Hidden test cases are only counted; their input and expected output are never sent.
 - **Assessment versions.** `assessment_profile_versions` stores an immutable snapshot of a profile and its enabled test cases. A new version is created only when the content changes (compared by checksum). Submissions and assessment results reference the version they were graded against, so editing or deleting test cases never changes past results.
@@ -170,7 +173,7 @@ The schema follows the initial ERD, with these changes:
   - **Test outcomes:**
     - `passed`;
     - `failed`, with a reason: wrong answer, compilation, runtime, time, memory or output limit;
-    - `skipped`, after an earlier failure when the profile stops on the first failure;
+    - `skipped`, after an earlier failure when the profile stops on the first failure. The worker then stops running further tests once one fails to run normally (runtime error, time, memory or output limit); a wrong answer is only known after assessment, so the remaining tests still run and are skipped when graded;
     - `error`, for platform problems, which never count as a wrong answer and flag the whole assessment as an infrastructure error.
   - **Manual types:** `custom` and `static_analysis` tests are left to a reviewer.
   - **Not shown:** wrong-answer messages never include the expected result.

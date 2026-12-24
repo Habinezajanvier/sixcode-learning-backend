@@ -158,7 +158,7 @@ describe('Judge0 (live)', () => {
     [
       'Python',
       { language: 'python', providerLanguageKey: '71', entryPoint: 'main.py' },
-      'def add(a, b):\n    print("working")\n    return {"sum": a + b}',
+      'def add(a, b):\n    print("working")\n    return {"sum": a + b}\nif __name__ == "__main__":\n    input()',
     ],
     [
       'JavaScript',
@@ -168,21 +168,21 @@ describe('Judge0 (live)', () => {
         entryPoint: 'main.js',
         memoryLimit: 1000,
       },
-      'const add = (a, b) => { console.log("working"); return { sum: a + b }; };',
+      "'use strict';\nrequire('fs').readFileSync(0, 'utf8');\nconst add = (a, b) => { console.log('working'); return { sum: a + b }; };",
     ],
   ])(
     'returns the value of a %s function',
     async (_language, overrides, source) => {
       const settings = executionSettings({ memoryLimit: 500, ...overrides });
-      const files = withFunctionHarness(settings, [
+      const program = withFunctionHarness(settings, [
         { path: settings.entryPoint!, content: source },
       ]);
       const { result } = await runExecution(
         adapter,
         buildExecutionRequest(
           'live',
-          settings,
-          files,
+          program.settings,
+          program.files,
           functionPayload({ functionName: 'add', arguments: [2, 3] }),
         ),
         { deadlineMs: 120_000, pollIntervalMs: 1000 },

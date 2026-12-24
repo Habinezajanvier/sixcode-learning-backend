@@ -32,6 +32,13 @@ import {
 import type { MessageBus } from '../modules/messaging/message-bus';
 import { WorkerMetrics } from './worker-metrics';
 
+const FAILED_RUNS = new Set([
+  ExecutionRunStatus.RUNTIME_ERROR,
+  ExecutionRunStatus.TIME_LIMIT_EXCEEDED,
+  ExecutionRunStatus.MEMORY_LIMIT_EXCEEDED,
+  ExecutionRunStatus.OUTPUT_LIMIT_EXCEEDED,
+]);
+
 type Outcome =
   | { type: 'completed'; runs: CompletedRun[] }
   | { type: 'failed'; failure: ExecutionFailure };
@@ -122,7 +129,12 @@ export class ExecutionWorker {
         });
         this.metrics.runFinished(result.status);
 
-        if (result.status === ExecutionRunStatus.COMPILATION_ERROR) break;
+        if (
+          result.status === ExecutionRunStatus.COMPILATION_ERROR ||
+          (job.stopOnFailure && FAILED_RUNS.has(result.status))
+        ) {
+          break;
+        }
       }
 
       return { type: 'completed', runs };

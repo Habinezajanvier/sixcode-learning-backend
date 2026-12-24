@@ -291,7 +291,8 @@ function assessmentProblems(
   if (assessmentType !== AssessmentType.FUNCTION) return [];
 
   const harnessErrors = functionHarnessErrors(settings, files);
-  return harnessErrors.length
-    ? harnessErrors
-    : executionRequestErrors(settings, withFunctionHarness(settings, files));
+  if (harnessErrors.length) return harnessErrors;
+
+  const program = withFunctionHarness(settings, files);
+  return executionRequestErrors(program.settings, program.files);
 }

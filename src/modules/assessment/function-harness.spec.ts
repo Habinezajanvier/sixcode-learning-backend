@@ -1,13 +1,16 @@
 import { execFileSync } from 'child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { dirname, join } from 'path';
+
+import type { SourceFile } from '@/database/models/submissions.models';
 
 import { executionSettings } from '../../../test/support/execution';
 import {
   functionHarnessErrors,
   functionPayload,
   functionResult,
+  PYTHON_HARNESS_FILE,
   RESULT_MARKER,
   withFunctionHarness,
 } from './function-harness';
@@ -21,24 +24,29 @@ const javascript = executionSettings({
 
 function run(
   command: string,
-  file: string,
-  content: string,
+  entry: string,
+  files: SourceFile[],
   stdin: string,
-): { stdout: string; failed: boolean } {
+): { stdout: string; stderr: string; failed: boolean } {
   const directory = mkdtempSync(join(tmpdir(), 'harness-'));
-  writeFileSync(join(directory, file), content);
+  for (const file of files) {
+    mkdirSync(dirname(join(directory, file.path)), { recursive: true });
+    writeFileSync(join(directory, file.path), file.content);
+  }
 
   try {
-    const stdout = execFileSync(command, [file], {
+    const stdout = execFileSync(command, [entry], {
       cwd: directory,
       input: stdin,
       encoding: 'utf8',
       stdio: ['pipe', 'pipe', 'pipe'],
     });
-    return { stdout, failed: false };
+    return { stdout, stderr: '', failed: false };
   } catch (error) {
+    const output = error as { stdout?: string; stderr?: string };
     return {
-      stdout: String((error as { stdout?: string }).stdout ?? ''),
+      stdout: String(output.stdout ?? ''),
+      stderr: String(output.stderr ?? ''),
       failed: true,
     };
   } finally {
@@ -48,22 +56,23 @@ function run(
 
 function call(
   settings: typeof python,
-  source: string,
+  source: string | SourceFile[],
   functionName: string,
   args: unknown[],
 ) {
-  const file = settings.entryPoint!;
-  const [harnessed] = withFunctionHarness(settings, [
-    { path: file, content: source },
-  ]);
-  const { stdout, failed } = run(
-    settings === python ? 'python3' : 'node',
-    file,
-    harnessed.content,
+  const files =
+    typeof source === 'string'
+      ? [{ path: settings.entryPoint!, content: source }]
+      : source;
+  const program = withFunctionHarness(settings, files);
+  const { stdout, stderr, failed } = run(
+    settings.language === 'python' ? 'python3' : 'node',
+    program.settings.entryPoint!,
+    program.files,
     functionPayload({ functionName, arguments: args }),
   );
 
-  return { result: functionResult(stdout), failed };
+  return { result: functionResult(stdout), stderr, failed };
 }
 
 describe('function harness', () => {
@@ -100,15 +109,41 @@ describe('function harness', () => {
       ]);
     });
 
-    it('appends the harness to the entry point only', () => {
-      const files = withFunctionHarness(python, [
+    it('runs Python through a separate harness file', () => {
+      const learner = [
         { path: 'util.py', content: 'X = 1' },
         { path: 'main.py', content: 'def f(): pass' },
+      ];
+      const { settings, files } = withFunctionHarness(python, learner);
+
+      expect(settings).toEqual({ ...python, entryPoint: PYTHON_HARNESS_FILE });
+      expect(files.slice(0, 2)).toEqual(learner);
+      expect(files[2].path).toBe(PYTHON_HARNESS_FILE);
+      expect(files[2].content).toContain('__sixcode_call("main.py", "main")');
+    });
+
+    it('reserves the Python harness file name', () => {
+      expect(
+        functionHarnessErrors(python, [
+          { path: 'main.py', content: '' },
+          { path: PYTHON_HARNESS_FILE, content: '' },
+        ]),
+      ).toEqual([`"${PYTHON_HARNESS_FILE}" is reserved for the test harness`]);
+    });
+
+    it('wraps the JavaScript entry point without moving its lines', () => {
+      const { settings, files } = withFunctionHarness(javascript, [
+        { path: 'util.js', content: 'module.exports = 1;' },
+        { path: 'main.js', content: "'use strict'\nfunction f() {}" },
       ]);
 
-      expect(files[0]).toEqual({ path: 'util.py', content: 'X = 1' });
+      expect(settings).toBe(javascript);
+      expect(files[0]).toEqual({
+        path: 'util.js',
+        content: 'module.exports = 1;',
+      });
       expect(files[1].content).toMatch(
-        /^def f\(\): pass\n\ndef __sixcode_call/,
+        /^'use strict';global\.__sixcodePayload = [^\n]+\nfunction f\(\) \{\}\n;\(\(\) => \{/,
       );
     });
 
@@ -170,7 +205,7 @@ describe('function harness', () => {
     ],
   ])('%s', (_language, settings, source) => {
     it('returns the value of the called function despite other output', () => {
-      expect(call(settings, source, 'add', [2, 3])).toEqual({
+      expect(call(settings, source, 'add', [2, 3])).toMatchObject({
         result: { returned: true, value: 5 },
         failed: false,
       });
@@ -190,7 +225,7 @@ describe('function harness', () => {
     });
 
     it('fails without a result when the function throws', () => {
-      expect(call(settings, source, 'boom', [])).toEqual({
+      expect(call(settings, source, 'boom', [])).toMatchObject({
         result: { returned: false },
         failed: true,
       });
@@ -201,6 +236,90 @@ describe('function harness', () => {
         result: { returned: false },
         failed: true,
       });
+    });
+  });
+
+  describe('learner programs', () => {
+    it('keeps the payload away from Python code that reads stdin', () => {
+      const source = [
+        'def add(a, b):',
+        '    return a + b',
+        'if __name__ == "__main__":',
+        '    print(input())',
+      ].join('\n');
+
+      expect(call(python, source, 'add', [2, 3]).result).toEqual({
+        returned: true,
+        value: 5,
+      });
+    });
+
+    it('gives Python code that reads stdin at import an empty input', () => {
+      const source =
+        'import sys\nDATA = sys.stdin.read()\ndef data():\n    return DATA';
+
+      expect(call(python, source, 'data', []).result).toEqual({
+        returned: true,
+        value: '',
+      });
+    });
+
+    it('keeps the payload away from JavaScript code that reads stdin', () => {
+      const source = [
+        "const data = require('fs').readFileSync(0, 'utf8');",
+        'const add = (a, b) => a + b + data.length;',
+      ].join('\n');
+
+      expect(call(javascript, source, 'add', [2, 3]).result).toEqual({
+        returned: true,
+        value: 5,
+      });
+    });
+
+    it('keeps JavaScript strict mode', () => {
+      const source =
+        "'use strict';\nfunction strict() { return this === undefined; }";
+
+      expect(call(javascript, source, 'strict', []).result).toEqual({
+        returned: true,
+        value: true,
+      });
+    });
+
+    it('reports errors on the learner line numbers', () => {
+      const pythonError = call(
+        python,
+        'def boom():\n\n    raise ValueError("bad")',
+        'boom',
+        [],
+      );
+      const javascriptError = call(
+        javascript,
+        'function boom() {\n\n  throw new Error("bad");\n}',
+        'boom',
+        [],
+      );
+
+      expect(pythonError.stderr).toMatch(/main\.py", line 3/);
+      expect(javascriptError.stderr).toMatch(/main\.js:3/);
+    });
+
+    it('lets Python import modules next to the entry point', () => {
+      expect(
+        call(
+          { ...python, entryPoint: 'src/main.py' },
+          [
+            { path: 'src/util.py', content: 'def twice(x):\n    return x * 2' },
+            {
+              path: 'src/main.py',
+              content:
+                'from util import twice\ndef run(x):\n    return twice(x)',
+            },
+          ],
+          'run',
+          [4],
+        ).result,
+      ).toEqual({ returned: true, value: 8 });
     });
   });
 });

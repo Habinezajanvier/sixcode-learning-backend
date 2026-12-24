@@ -282,4 +282,75 @@ describe('test case management', () => {
       });
     });
   });
+
+  describe('limit', () => {
+    const limitError = new BadRequestException([
+      'This assessment profile allows at most 2 enabled test cases',
+    ]);
+
+    const limitedProfile = () =>
+      profiles.create({
+        name: `Profile ${++profileCount}`,
+        assessmentType: AssessmentType.OUTPUT_MATCH,
+        comparison: { mode: ComparisonMode.TRIMMED, caseSensitive: true },
+        maxTestCases: 2,
+      });
+
+    it('defaults to 100 enabled test cases', async () => {
+      await expect(createProfile()).resolves.toMatchObject({
+        maxTestCases: 100,
+      });
+    });
+
+    it('refuses more enabled test cases than the profile allows', async () => {
+      const profile = await limitedProfile();
+      await addTest(profile.id, 'one');
+      await addTest(profile.id, 'two');
+
+      await expect(addTest(profile.id, 'three')).rejects.toThrow(limitError);
+      const disabled = await addTest(profile.id, 'disabled', {
+        isEnabled: false,
+      });
+      await expect(
+        profiles.updateTestCase(profile.id, disabled.id, { isEnabled: true }),
+      ).rejects.toThrow(limitError);
+
+      await profiles.update(profile.id, { maxTestCases: 3 });
+      await expect(
+        profiles.updateTestCase(profile.id, disabled.id, { isEnabled: true }),
+      ).resolves.toMatchObject({ isEnabled: true });
+    });
+
+    it('cannot be lowered below the enabled test cases', async () => {
+      const profile = await limitedProfile();
+      await addTest(profile.id, 'one');
+      await addTest(profile.id, 'two');
+
+      await expect(
+        profiles.update(profile.id, { maxTestCases: 1 }),
+      ).rejects.toThrow(
+        new BadRequestException([
+          'maxTestCases cannot be lower than the 2 enabled test cases',
+        ]),
+      );
+    });
+
+    it('holds under concurrent additions', async () => {
+      const profile = await limitedProfile();
+      await addTest(profile.id, 'one');
+
+      const outcomes = await Promise.allSettled([
+        addTest(profile.id, 'two'),
+        addTest(profile.id, 'three'),
+        addTest(profile.id, 'four'),
+      ]);
+
+      expect(
+        outcomes.filter((outcome) => outcome.status === 'fulfilled'),
+      ).toHaveLength(1);
+      await expect(
+        profiles.findOne(profile.id).then((found) => found.testCases.length),
+      ).resolves.toBe(2);
+    });
+  });
 });

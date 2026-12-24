@@ -116,6 +116,7 @@ export interface TestExecutionSummary {
 @Check('"passing_percentage" BETWEEN 0 AND 100')
 @Check('"score_precision" BETWEEN 0 AND 2')
 @Check('"timeout" > 0')
+@Check('"max_test_cases" BETWEEN 1 AND 1000')
 @Check(`"grading_strategy" <> 'manual' OR "requires_manual_review"`)
 export class AssessmentProfileEntity extends BaseModel {
   @Column({ length: 255, unique: true })
@@ -175,6 +176,9 @@ export class AssessmentProfileEntity extends BaseModel {
 
   @Column({ type: 'int', default: 60000, comment: 'milliseconds' })
   timeout: number;
+
+  @Column({ name: 'max_test_cases', type: 'int', default: 100 })
+  maxTestCases: number;
 
   @Column({ type: 'jsonb', default: {} })
   configuration: Record<string, unknown>;
