@@ -175,6 +175,16 @@ The schema follows the initial ERD, with these changes:
   - **Manual types:** `custom` and `static_analysis` tests are left to a reviewer.
   - **Not shown:** wrong-answer messages never include the expected result.
   - **No test cases:** submitting to an automatically assessed exercise without test cases is refused.
+- **Grading** (`src/modules/grading`) turns the test outcomes into a score, apart from running the tests. `AssessmentService.assess` stores the grade in `assessment_results` and each test's outcome, marks and evidence in `test_case_results`.
+  - **Shares:** each enabled test is worth an equal share of the exercise's `max_score`, or, for a weighted profile, its weight divided by the total weight.
+  - **Strategies:**
+    - `partial` awards the shares of the passed tests;
+    - `binary` awards the full `max_score` when the passed shares reach the passing percentage, and nothing otherwise;
+    - `manual` stores the test outcomes and leaves the score to a reviewer (`awaiting_review`).
+  - **Scores** are rounded with the profile's rule and never exceed `max_score`. A submission passes when its percentage reaches the passing percentage. Skipped tests earn nothing.
+  - **Failures:** compilation, runtime and limit failures are wrong answers and score 0. An infrastructure error stores a result with status `error` and no score; the submission can be assessed again, and the error result stays in the history.
+  - **Review:** a profile that requires manual review keeps the automatic score as provisional and sets `awaiting_review`.
+  - **Once only:** a submission is graded once; assessing it again returns the stored result. Concurrent calls are serialised on the submission row.
 - **Grading is final.** An accepted or rejected submission cannot be graded again; corrections go through `score_adjustments`.
 - **Execution tracking.** An `execution_jobs` row is one attempt at running a submission; at most one job per submission is queued or running. `execution_runs` stores one normalised result per test case.
 - **Execution jobs.** Untrusted code never runs in the API process:
@@ -201,7 +211,7 @@ The schema follows the initial ERD, with these changes:
   - An execution or assessment profile that an exercise uses cannot be deleted.
   - An assessment profile that submissions were assessed with is kept for their history.
 
-Not built yet: grading the evaluated tests into a score (writing `assessment_results` and marking exercises as passed) and running assessment automatically after execution; and contest scoring and finalisation.
+Not built yet: running assessment automatically after execution and copying the grade to the submission (marking exercises as passed); and contest scoring and finalisation.
 
 ## Scripts
 

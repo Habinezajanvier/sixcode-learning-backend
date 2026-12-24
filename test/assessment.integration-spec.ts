@@ -2,11 +2,21 @@ import { BadRequestException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
 import {
+  AssessmentFailureReason,
+  AssessmentStatus,
   ExecutionRunStatus,
+  GradingStrategy,
   TestCaseResultStatus,
   TestFailureReason,
 } from '@/common/constants.common';
-import { ExecutionJobEntity } from '@/database/models/execution.models';
+import {
+  AssessmentResultEntity,
+  TestCaseResultEntity,
+} from '@/database/models/assessment.models';
+import {
+  ExecutionJobEntity,
+  ExecutionRunEntity,
+} from '@/database/models/execution.models';
 import { AssessmentService } from '@/modules/assessment/assessment.service';
 import { RESULT_MARKER } from '@/modules/assessment/function-harness';
 import {
@@ -101,6 +111,41 @@ describe('assessment orchestration', () => {
 
   const evaluate = (submissionId: string) =>
     db.transaction((manager) => assessment.evaluate(manager, submissionId));
+
+  const assess = (submissionId: string) =>
+    db.transaction((manager) => assessment.assess(manager, submissionId));
+
+  const loseSecondRun = async (submissionId: string) => {
+    const job = await db
+      .getRepository(ExecutionJobEntity)
+      .findOneByOrFail({ submissionId });
+    const message = bus
+      .on(QUEUES.JOBS)
+      .find(
+        (entry) => entry.jobId === job.id,
+      ) as unknown as ExecutionJobMessage;
+    await jobs.handleResult({
+      version: MESSAGE_VERSION,
+      jobId: job.id,
+      attempt: job.attempt,
+      correlationId: job.correlationId,
+      workerId: 'worker',
+      type: 'completed',
+      finishedAt: new Date().toISOString(),
+      runs: [
+        {
+          position: 0,
+          testCaseId: message.runs[0].testCaseId,
+          result: {
+            ...providerResult({ stdout: 'cba\n' }),
+            outputTruncated: false,
+          },
+        },
+      ],
+    });
+
+    return { job, message };
+  };
 
   beforeAll(async () => {
     db = await latestDataSource();
@@ -266,6 +311,144 @@ describe('assessment orchestration', () => {
       status: 'error',
       passedTests: 1,
       erroredTests: 1,
+    });
+  });
+
+  describe('grading', () => {
+    it('stores the grade with the result of every test case', async () => {
+      const exerciseId = await exercise(ids.output, ids.python);
+      const { id } = await submit(
+        exerciseId,
+        'main.py',
+        'print(input()[::-1])',
+      );
+      await execute(id, (stdin) => (stdin === 'abc' ? 'cba\n' : 'wrong\n'));
+
+      const result = await assess(id);
+
+      expect(result).toMatchObject({
+        submissionId: id,
+        status: AssessmentStatus.COMPLETED,
+        gradingStrategy: GradingStrategy.PARTIAL,
+        maxScore: 100,
+        score: 50,
+        percentage: 50,
+        passed: false,
+        totalTests: 2,
+        passedTests: 1,
+        failedTests: 1,
+        failureReason: null,
+      });
+      expect(result!.completedAt).toBeInstanceOf(Date);
+
+      const stored = await db.getRepository(TestCaseResultEntity).find({
+        where: { assessmentResultId: result!.id },
+        order: { position: 'ASC' },
+      });
+      expect(
+        stored.map((test) => ({
+          status: test.status,
+          failureReason: test.failureReason,
+          marksAwarded: test.marksAwarded,
+          maxMarks: test.maxMarks,
+          isHidden: test.isHidden,
+          actualResult: test.actualResult,
+        })),
+      ).toEqual([
+        {
+          status: TestCaseResultStatus.PASSED,
+          failureReason: null,
+          marksAwarded: 50,
+          maxMarks: 50,
+          isHidden: false,
+          actualResult: { output: 'cba\n' },
+        },
+        {
+          status: TestCaseResultStatus.FAILED,
+          failureReason: TestFailureReason.WRONG_ANSWER,
+          marksAwarded: 0,
+          maxMarks: 50,
+          isHidden: true,
+          actualResult: { output: 'wrong\n' },
+        },
+      ]);
+      expect(stored[0].execution).toMatchObject({ exitCode: 0 });
+    });
+
+    it('grades a submission only once', async () => {
+      const exerciseId = await exercise(ids.output, ids.python);
+      const { id } = await submit(
+        exerciseId,
+        'main.py',
+        'print(input()[::-1])',
+      );
+      await execute(id, (stdin) => `${[...stdin!].reverse().join('')}\n`);
+
+      const [first, second] = await Promise.all([assess(id), assess(id)]);
+      const third = await assess(id);
+
+      expect(second!.id).toBe(first!.id);
+      expect(third).toMatchObject({ id: first!.id, score: 100, passed: true });
+      expect(third!.testCaseResults).toHaveLength(2);
+      await expect(
+        db.getRepository(AssessmentResultEntity).countBy({ submissionId: id }),
+      ).resolves.toBe(1);
+    });
+
+    it('leaves an infrastructure failure ungraded and grades it again later', async () => {
+      const exerciseId = await exercise(ids.output, ids.python);
+      const { id } = await submit(
+        exerciseId,
+        'main.py',
+        'print(input()[::-1])',
+      );
+      const { job, message } = await loseSecondRun(id);
+
+      const failed = await assess(id);
+
+      expect(failed).toMatchObject({
+        status: AssessmentStatus.ERROR,
+        failureReason: AssessmentFailureReason.INFRASTRUCTURE_ERROR,
+        score: null,
+        percentage: null,
+        passed: null,
+        erroredTests: 1,
+      });
+      await expect(
+        db
+          .getRepository(TestCaseResultEntity)
+          .findBy({ assessmentResultId: failed!.id }),
+      ).resolves.toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            status: TestCaseResultStatus.ERROR,
+            marksAwarded: 0,
+          }),
+        ]),
+      );
+
+      await db.getRepository(ExecutionRunEntity).insert({
+        executionJobId: job.id,
+        testCaseId: message.runs[1].testCaseId,
+        position: 1,
+        status: ExecutionRunStatus.COMPLETED,
+        stdout: 'olleh\n',
+        exitCode: 0,
+      });
+      const graded = await assess(id);
+
+      expect(graded).toMatchObject({
+        status: AssessmentStatus.COMPLETED,
+        score: 100,
+      });
+      expect(graded!.id).not.toBe(failed!.id);
+    });
+
+    it('has nothing to grade without an assessment profile', async () => {
+      const exerciseId = await exercise(null, ids.python);
+      const { id } = await submit(exerciseId, 'main.py', 'print(1)');
+
+      await expect(assess(id)).resolves.toBeNull();
     });
   });
 });
