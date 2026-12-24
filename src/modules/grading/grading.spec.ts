@@ -14,7 +14,7 @@ import type {
   AssessmentEvaluation,
   TestOutcome,
 } from '../assessment/evaluation';
-import { GradingError, gradeAssessment } from './grading';
+import { type Grade, GradingError, gradeAssessment } from './grading';
 
 const { PASSED, FAILED, ERROR, SKIPPED } = TestCaseResultStatus;
 
@@ -72,6 +72,13 @@ function evaluation(
   };
 }
 
+function total(grade: Grade, key: 'maxMarks' | 'marksAwarded') {
+  return (
+    Math.round(grade.tests.reduce((sum, test) => sum + test[key], 0) * 100) /
+    100
+  );
+}
+
 describe('gradeAssessment', () => {
   it('gives each test an equal share and awards the passed ones', () => {
     const grade = gradeAssessment(
@@ -86,7 +93,7 @@ describe('gradeAssessment', () => {
       percentage: 66.7,
       passed: false,
       tests: [
-        { testCaseId: 't1', maxMarks: 3.33, marksAwarded: 3.33 },
+        { testCaseId: 't1', maxMarks: 3.34, marksAwarded: 3.34 },
         { testCaseId: 't2', maxMarks: 3.33, marksAwarded: 0 },
         { testCaseId: 't3', maxMarks: 3.33, marksAwarded: 3.33 },
       ],
@@ -96,10 +103,52 @@ describe('gradeAssessment', () => {
   it('awards the full maximum when every test passes', () => {
     const grade = gradeAssessment(
       evaluation([PASSED, PASSED, PASSED]),
-      settings(),
+      settings({ roundingMode: RoundingMode.DOWN }),
     );
 
     expect(grade).toMatchObject({ score: 10, percentage: 100, passed: true });
+    expect(grade.tests.map(({ marksAwarded }) => marksAwarded)).toEqual([
+      3.34, 3.33, 3.33,
+    ]);
+  });
+
+  it.each([
+    [[PASSED, FAILED, PASSED], RoundingMode.HALF_UP, 2],
+    [[PASSED, FAILED, FAILED], RoundingMode.UP, 2],
+    [[FAILED, FAILED, PASSED], RoundingMode.UP, 1],
+    [
+      [PASSED, PASSED, FAILED, PASSED, FAILED, PASSED, FAILED],
+      RoundingMode.DOWN,
+      0,
+    ],
+  ])(
+    'splits the score over the passed tests and the rest over the others (%#)',
+    (statuses, roundingMode, scorePrecision) => {
+      const grade = gradeAssessment(
+        evaluation(statuses),
+        settings({ roundingMode, scorePrecision }),
+      );
+
+      expect(total(grade, 'marksAwarded')).toBe(grade.score);
+      expect(total(grade, 'maxMarks')).toBe(10);
+      grade.tests.forEach((test, index) => {
+        expect(test.marksAwarded).toBeLessThanOrEqual(test.maxMarks);
+        if (statuses[index] !== PASSED) expect(test.marksAwarded).toBe(0);
+      });
+    },
+  );
+
+  it('does not lose marks to floating-point error', () => {
+    const grade = gradeAssessment(
+      evaluation([PASSED, FAILED], {}, [29, 71]),
+      settings({
+        weightedTestCases: true,
+        maxScore: 100,
+        roundingMode: RoundingMode.DOWN,
+      }),
+    );
+
+    expect(grade.score).toBe(29);
   });
 
   it('passes at the configured passing percentage', () => {
@@ -171,9 +220,7 @@ describe('gradeAssessment', () => {
     );
 
     expect(grade.score).toBe(1);
-    for (const test of grade.tests) {
-      expect(test.marksAwarded).toBeLessThanOrEqual(test.maxMarks);
-    }
+    expect(total(grade, 'marksAwarded')).toBe(1);
   });
 
   describe('binary', () => {
@@ -193,6 +240,10 @@ describe('gradeAssessment', () => {
       );
 
       expect(grade).toMatchObject({ score: 0, percentage: 0, passed: false });
+      expect(grade.tests).toEqual([
+        { testCaseId: 't1', maxMarks: 0, marksAwarded: 0 },
+        { testCaseId: 't2', maxMarks: 10, marksAwarded: 0 },
+      ]);
     });
 
     it('uses the passing percentage as the threshold', () => {
@@ -205,6 +256,10 @@ describe('gradeAssessment', () => {
       );
 
       expect(grade).toMatchObject({ score: 10, passed: true });
+      expect(grade.tests.map(({ maxMarks }) => maxMarks)).toEqual([
+        3.34, 3.33, 3.33, 0,
+      ]);
+      expect(total(grade, 'marksAwarded')).toBe(10);
     });
   });
 
@@ -238,6 +293,10 @@ describe('gradeAssessment', () => {
       score: null,
       percentage: null,
       passed: null,
+      tests: [
+        { testCaseId: 't1', maxMarks: 5, marksAwarded: 0 },
+        { testCaseId: 't2', maxMarks: 5, marksAwarded: 0 },
+      ],
     });
   });
 
@@ -255,6 +314,27 @@ describe('gradeAssessment', () => {
       score: null,
       passed: null,
     });
+  });
+
+  it('grades a manual assessment without test cases', () => {
+    const grade = gradeAssessment(
+      evaluation([], { status: 'review', requiresManualReview: true }),
+      settings({
+        assessmentType: AssessmentType.CUSTOM,
+        gradingStrategy: GradingStrategy.MANUAL,
+      }),
+    );
+
+    expect(grade).toMatchObject({
+      status: AssessmentStatus.AWAITING_REVIEW,
+      tests: [],
+    });
+  });
+
+  it('refuses an automated assessment without test cases', () => {
+    expect(() => gradeAssessment(evaluation([]), settings())).toThrow(
+      GradingError,
+    );
   });
 
   it('keeps a provisional score while a review is required', () => {

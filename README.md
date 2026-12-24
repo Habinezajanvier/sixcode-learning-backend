@@ -182,6 +182,7 @@ The schema follows the initial ERD, with these changes:
     - `binary` awards the full `max_score` when the passed shares reach the passing percentage, and nothing otherwise;
     - `manual` stores the test outcomes and leaves the score to a reviewer (`awaiting_review`).
   - **Scores** are rounded with the profile's rule and never exceed `max_score`. A submission passes when its percentage reaches the passing percentage. Skipped tests earn nothing.
+  - **Test marks** always add up: the passed tests share the score and the other tests share the marks that were lost, so the awarded marks add up to the score and the maximum marks to `max_score`. Shares are split at the score's precision, with leftover units going to the largest remainders. In binary grading, the passed tests share the full marks or nothing. A result without a score awards no test marks.
   - **Failures:** compilation, runtime and limit failures are wrong answers and score 0. An infrastructure error stores a result with status `error` and no score; the submission can be assessed again, and the error result stays in the history.
   - **Review:** a profile that requires manual review keeps the automatic score as provisional and sets `awaiting_review`.
   - **Once only:** a submission is graded once; assessing it again returns the stored result. Concurrent calls are serialised on the submission row.
