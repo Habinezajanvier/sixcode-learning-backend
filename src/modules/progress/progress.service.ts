@@ -172,6 +172,29 @@ export class ProgressService {
     return this.scopeToContent(qb, 'exercise', query).getMany();
   }
 
+  async exerciseProgress(learnerReference: string, exerciseId: string) {
+    const exercise = await findOneOrFail(
+      this.courseRepo.manager.getRepository(ExerciseEntity),
+      { where: { id: exerciseId }, select: { id: true, maxScore: true } },
+      'Exercise',
+    );
+    const progress = await this.exerciseProgressRepo.findOneBy({
+      learnerReference,
+      exerciseId,
+    });
+
+    return {
+      exerciseId,
+      status: progress?.status ?? null,
+      attempts: progress?.attempts ?? 0,
+      bestScore: progress?.bestScore ?? null,
+      maxScore: exercise.maxScore,
+      bestSubmissionId: progress?.bestSubmissionId ?? null,
+      lastAttemptedAt: progress?.lastAttemptedAt ?? null,
+      passedAt: progress?.passedAt ?? null,
+    };
+  }
+
   async updateLessonProgress(
     learnerReference: string,
     lessonId: string,

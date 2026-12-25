@@ -45,8 +45,10 @@ export class AssessmentService {
     });
     if (existing && existing.status !== AssessmentStatus.ERROR) return existing;
 
-    const evaluation = await this.evaluate(manager, submissionId);
-    if (!evaluation) return null;
+    const assessed = await this.evaluateLatest(manager, submissionId);
+    if (!assessed) return null;
+
+    const { evaluation, executionJobId } = assessed;
 
     const settings = submission.assessmentSettings!;
     const grade = gradeAssessment(evaluation, settings);
@@ -54,6 +56,7 @@ export class AssessmentService {
       manager.create(AssessmentResultEntity, {
         submissionId,
         assessmentProfileVersionId: submission.assessmentProfileVersionId!,
+        executionJobId,
         status: grade.status,
         gradingStrategy: settings.gradingStrategy,
         score: grade.score,
@@ -103,6 +106,12 @@ export class AssessmentService {
   }
 
   async evaluate(manager: EntityManager, submissionId: string) {
+    return (
+      (await this.evaluateLatest(manager, submissionId))?.evaluation ?? null
+    );
+  }
+
+  private async evaluateLatest(manager: EntityManager, submissionId: string) {
     const submission = await manager.findOne(SubmissionEntity, {
       where: { id: submissionId },
       select: {
@@ -126,15 +135,22 @@ export class AssessmentService {
     );
     const { job, runs } = await this.latestExecution(manager, submissionId);
 
-    return evaluateAssessment({
-      settings: submission.assessmentSettings,
-      testCases: version.snapshot.testCases,
-      runs,
-      timeBudgetExhausted: job?.timeBudgetExhausted ?? false,
-    });
+    return {
+      executionJobId: job?.id ?? null,
+      evaluation: evaluateAssessment({
+        settings: submission.assessmentSettings,
+        testCases: version.snapshot.testCases,
+        runs,
+        timeBudgetExhausted: job?.timeBudgetExhausted ?? false,
+      }),
+    };
   }
 
-  async feedback(manager: EntityManager, submissionId: string) {
+  async feedback(
+    manager: EntityManager,
+    submissionId: string,
+    resultId?: string,
+  ) {
     const submission = await manager.findOne(SubmissionEntity, {
       where: { id: submissionId },
       select: {
@@ -146,40 +162,118 @@ export class AssessmentService {
     if (!submission) throw new NotFoundException('Submission not found');
 
     const result = await manager.findOne(AssessmentResultEntity, {
-      where: submission.currentAssessmentResultId
-        ? { id: submission.currentAssessmentResultId }
-        : { submissionId },
+      where: resultId
+        ? { id: resultId, submissionId }
+        : submission.currentAssessmentResultId
+          ? { id: submission.currentAssessmentResultId }
+          : { submissionId },
       relations: { testCaseResults: true },
       order: { createdAt: 'DESC', testCaseResults: { position: 'ASC' } },
     });
-    if (!result) return null;
+    if (!result) {
+      if (resultId) throw new NotFoundException('Assessment result not found');
+      return null;
+    }
 
     const settings = submission.assessmentSettings;
-    const review = await manager.findOneBy(ManualReviewEntity, {
-      assessmentResultId: result.id,
-      status: In([ReviewStatus.COMPLETED, ReviewStatus.CANCELLED]),
-    });
 
     return assessmentFeedback({
       ...(await this.evidence(manager, result)),
       visibility: settings?.feedbackVisibility ?? FeedbackVisibility.SUMMARY,
-      review:
-        review && settings ? reviewedGrade(review, result, settings) : null,
+      review: await this.reviewedGrade(manager, result, settings),
     });
   }
 
-  async reviewerView(manager: EntityManager, assessmentResultId: string) {
-    const result = await manager.findOneOrFail(AssessmentResultEntity, {
-      where: { id: assessmentResultId },
+  async reviewerView(
+    manager: EntityManager,
+    assessmentResultId: string,
+    submissionId?: string,
+  ) {
+    const result = await manager.findOne(AssessmentResultEntity, {
+      where: { id: assessmentResultId, ...(submissionId && { submissionId }) },
       relations: { testCaseResults: true },
       order: { testCaseResults: { position: 'ASC' } },
     });
+    if (!result) throw new NotFoundException('Assessment result not found');
 
     return assessmentFeedback({
       ...(await this.evidence(manager, result)),
       visibility: FeedbackVisibility.DETAILED,
       reviewer: true,
     });
+  }
+
+  async history(
+    manager: EntityManager,
+    submissionId: string,
+    reviewer = false,
+  ) {
+    const submission = await manager.findOne(SubmissionEntity, {
+      where: { id: submissionId },
+      select: {
+        id: true,
+        assessmentSettings: true,
+        currentAssessmentResultId: true,
+      },
+    });
+    if (!submission) throw new NotFoundException('Submission not found');
+
+    const results = await manager.find(AssessmentResultEntity, {
+      where: { submissionId },
+      relations: { executionJob: true },
+      order: { createdAt: 'ASC' },
+    });
+    const reviews = results.length
+      ? await manager.findBy(ManualReviewEntity, {
+          assessmentResultId: In(results.map(({ id }) => id)),
+          status: In([ReviewStatus.COMPLETED, ReviewStatus.CANCELLED]),
+        })
+      : [];
+    const settings = submission.assessmentSettings;
+
+    return results.map((result) => {
+      const review = reviews.find(
+        ({ assessmentResultId }) => assessmentResultId === result.id,
+      );
+      const summary = assessmentFeedback({
+        result,
+        testCases: [],
+        runs: [],
+        visibility: FeedbackVisibility.SCORE_ONLY,
+        review:
+          review && settings ? reviewedGrade(review, result, settings) : null,
+        reviewer,
+      });
+
+      return {
+        id: result.id,
+        current: result.id === submission.currentAssessmentResultId,
+        executionAttempt: result.executionJob?.attempt ?? null,
+        status: summary.status,
+        score: summary.score,
+        maxScore: summary.maxScore,
+        percentage: summary.percentage,
+        passed: summary.passed,
+        failureReason: summary.failureReason,
+        message: summary.message,
+        feedback: summary.feedback,
+        evaluatedAt: summary.evaluatedAt,
+        createdAt: result.createdAt,
+      };
+    });
+  }
+
+  private async reviewedGrade(
+    manager: EntityManager,
+    result: AssessmentResultEntity,
+    settings: AssessmentSettings | null,
+  ) {
+    const review = await manager.findOneBy(ManualReviewEntity, {
+      assessmentResultId: result.id,
+      status: In([ReviewStatus.COMPLETED, ReviewStatus.CANCELLED]),
+    });
+
+    return review && settings ? reviewedGrade(review, result, settings) : null;
   }
 
   private async evidence(
@@ -194,7 +288,12 @@ export class AssessmentService {
     return {
       result,
       testCases: version.snapshot.testCases,
-      runs: (await this.latestExecution(manager, result.submissionId)).runs,
+      runs: result.executionJobId
+        ? await manager.find(ExecutionRunEntity, {
+            where: { executionJobId: result.executionJobId },
+            order: { position: 'ASC' },
+          })
+        : [],
     };
   }
 

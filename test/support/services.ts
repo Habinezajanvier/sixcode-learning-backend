@@ -41,6 +41,7 @@ import { ExercisesService } from '@/modules/exercises/exercises.service';
 import { ReviewsService } from '@/modules/grading/reviews.service';
 import { SubmissionLifecycleService } from '@/modules/submission-lifecycle/submission-lifecycle.service';
 import { ProgressService } from '@/modules/progress/progress.service';
+import { SubmissionHistoryService } from '@/modules/submissions/submission-history.service';
 import { SubmissionsService } from '@/modules/submissions/submissions.service';
 
 export function assessmentProfilesService(db: DataSource) {
@@ -87,6 +88,13 @@ export function submissionsService(
     progressService(db),
     assessmentProfilesService(db),
     executionJobsService(db, bus),
+    submissionHistoryService(db),
+  );
+}
+
+export function submissionHistoryService(db: DataSource) {
+  return new SubmissionHistoryService(
+    db.getRepository(SubmissionEntity),
     new AssessmentService(),
   );
 }

@@ -33,7 +33,11 @@ import { insert as insertRow, latestDataSource } from './support/database';
 import { providerResult } from './support/execution';
 import { InMemoryMessageBus } from './support/message-bus';
 import { seedModule } from './support/seed';
-import { executionJobsService, submissionsService } from './support/services';
+import {
+  executionJobsService,
+  submissionHistoryService,
+  submissionsService,
+} from './support/services';
 
 describe('assessment orchestration', () => {
   let db: DataSource;
@@ -473,13 +477,17 @@ describe('assessment orchestration', () => {
       );
       const learner = `learner-${learners}`;
 
-      await expect(submissions.findOne(learner, id)).resolves.toMatchObject({
+      await expect(
+        submissionHistoryService(db).findOne(learner, id),
+      ).resolves.toMatchObject({
         assessment: null,
       });
 
       await execute(id, (stdin) => `${[...stdin!].reverse().join('')}\n`);
       await assess(id);
-      const { assessment: summary } = await submissions.findOne(learner, id);
+      const { assessment: summary } = await submissionHistoryService(
+        db,
+      ).findOne(learner, id);
 
       expect(summary).toMatchObject({
         status: AssessmentStatus.COMPLETED,

@@ -23,6 +23,7 @@ import {
 import { decimalTransformer } from '../../utils/column-transformers';
 import { enumCheck } from '../../utils/enum';
 import { BaseModel, ImmutableModel } from './base.models';
+import { ExecutionJobEntity } from './execution.models';
 import { SubmissionEntity } from './submissions.models';
 
 const marks = {
@@ -308,6 +309,14 @@ export class AssessmentResultEntity extends ImmutableModel {
   @ManyToOne(() => AssessmentProfileVersionEntity, { onDelete: 'RESTRICT' })
   @JoinColumn({ name: 'assessment_profile_version_id' })
   assessmentProfileVersion: AssessmentProfileVersionEntity;
+
+  @Column({ name: 'execution_job_id', type: 'uuid', nullable: true })
+  @Index()
+  executionJobId: string | null;
+
+  @ManyToOne(() => ExecutionJobEntity, { onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'execution_job_id' })
+  executionJob: ExecutionJobEntity | null;
 
   @Column({ type: 'varchar', length: 50, default: AssessmentStatus.PENDING })
   status: AssessmentStatus;

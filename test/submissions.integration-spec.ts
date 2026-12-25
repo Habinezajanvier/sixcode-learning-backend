@@ -12,7 +12,10 @@ import {
 } from './support/database';
 import { InMemoryMessageBus } from './support/message-bus';
 import { seedModule } from './support/seed';
-import { submissionsService } from './support/services';
+import {
+  submissionHistoryService,
+  submissionsService,
+} from './support/services';
 
 const source = [{ path: 'main.py', content: 'print(input())' }];
 
@@ -287,7 +290,10 @@ describe('submissions', () => {
     it('shows the language, execution status and assessment state', async () => {
       const created = await create('reader');
 
-      const found = await service.findOne('reader', created.id);
+      const found = await submissionHistoryService(db).findOne(
+        'reader',
+        created.id,
+      );
 
       expect(found).toMatchObject({
         id: created.id,
@@ -302,7 +308,10 @@ describe('submissions', () => {
       expect(body).not.toHaveProperty('executionSettings');
       expect(body).not.toHaveProperty('idempotencyKey');
 
-      const list = await service.findAll('reader', { page: 1, limit: 10 });
+      const list = await submissionHistoryService(db).findAll('reader', {
+        page: 1,
+        limit: 10,
+      });
       expect(list.items[0]).toMatchObject({
         id: created.id,
         executionProfile: { language: 'python' },
@@ -315,9 +324,9 @@ describe('submissions', () => {
     it('hides other learners submissions', async () => {
       const created = await create('owner');
 
-      await expect(service.findOne('intruder', created.id)).rejects.toThrow(
-        'Submission not found',
-      );
+      await expect(
+        submissionHistoryService(db).findOne('intruder', created.id),
+      ).rejects.toThrow('Submission not found');
     });
   });
 
