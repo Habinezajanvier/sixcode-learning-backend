@@ -219,18 +219,22 @@ export class SubmissionsService {
     });
 
     if (!exercise) throw new NotFoundException('Exercise not found');
+    if (!exercise.assessmentProfileId) {
+      throw new BadRequestException(
+        'This exercise is not assessed, so it does not accept submissions',
+      );
+    }
 
     const language = await this.findLanguage(
       manager,
       exerciseId,
       options.exerciseLanguageId,
     );
-    const assessmentVersion = exercise.assessmentProfileId
-      ? await this.assessmentProfilesService.currentVersion(
-          manager,
-          exercise.assessmentProfileId,
-        )
-      : null;
+    const assessmentVersion =
+      await this.assessmentProfilesService.currentVersion(
+        manager,
+        exercise.assessmentProfileId,
+      );
     const executionSettings = resolveExecutionSettings(
       language.executionProfile,
       exercise,
@@ -238,7 +242,7 @@ export class SubmissionsService {
     const problems = [
       ...executionRequestErrors(executionSettings, sourceSnapshot),
       ...assessmentProblems(
-        assessmentVersion?.snapshot,
+        assessmentVersion.snapshot,
         executionSettings,
         sourceSnapshot,
       ),
@@ -262,14 +266,12 @@ export class SubmissionsService {
         sourceSnapshot,
         executionProfileId: language.executionProfileId,
         executionSettings,
-        assessmentProfileVersionId: assessmentVersion?.id ?? null,
-        assessmentSettings: assessmentVersion
-          ? resolveAssessmentSettings(
-              assessmentVersion.snapshot.rules,
-              exercise.assessmentOverrides,
-              exercise.maxScore,
-            )
-          : null,
+        assessmentProfileVersionId: assessmentVersion.id,
+        assessmentSettings: resolveAssessmentSettings(
+          assessmentVersion.snapshot.rules,
+          exercise.assessmentOverrides,
+          exercise.maxScore,
+        ),
         maxScore: exercise.maxScore,
       }),
     );
@@ -277,6 +279,31 @@ export class SubmissionsService {
     await this.executionJobs.enqueue(manager, submission);
 
     return submission;
+  }
+
+  async cancel(learnerReference: string, id: string) {
+    const jobIds = await this.submissionRepo.manager.transaction(
+      async (manager) => {
+        const submission = await manager.findOne(SubmissionEntity, {
+          where: { id, learnerReference },
+          select: { id: true, status: true },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!submission) throw new NotFoundException('Submission not found');
+
+        if (
+          !(await transitionSubmission(manager, id, SubmissionStatus.CANCELLED))
+        ) {
+          throw new ConflictException(
+            `A ${submission.status} submission can no longer be cancelled`,
+          );
+        }
+        return this.executionJobs.cancelActive(manager, id);
+      },
+    );
+    await this.executionJobs.announceCancellations(jobIds);
+
+    return { id, status: SubmissionStatus.CANCELLED };
   }
 
   dispatchExecution(submissionId: string) {
@@ -416,12 +443,10 @@ export class SubmissionsService {
 }
 
 function assessmentProblems(
-  snapshot: AssessmentSnapshot | undefined,
+  snapshot: AssessmentSnapshot,
   settings: ExecutionSettings,
   files: SourceFile[],
 ): string[] {
-  if (!snapshot) return [];
-
   const { assessmentType } = snapshot.rules;
   if (isAutomatedAssessment(assessmentType) && !snapshot.testCases.length) {
     return ['This exercise has no test cases yet'];

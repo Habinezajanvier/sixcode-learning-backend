@@ -105,11 +105,20 @@ describe('contests', () => {
       `INSERT INTO execution_profiles (name, runtime_type, provider, language, provider_language_key, execution_mode, time_limit, timeout, memory_limit, cpu_limit)
        VALUES ('Python', 'container', 'judge0', 'python', '71', 'batch', 2000, 10000, 256, 1000)`,
     );
+    const assessmentProfileId = await insert(
+      `INSERT INTO assessment_profiles (name, assessment_type, comparison)
+       VALUES ('Echo', 'output_match', '{"mode": "trimmed", "caseSensitive": true}')`,
+    );
+    await insert(
+      `INSERT INTO test_cases (assessment_profile_id, title, test_type, input, expected_output)
+       VALUES ($1, 'Echo', 'output', 'hi', 'hi')`,
+      [assessmentProfileId],
+    );
     const exercise = (title: string, status: string, visibility: string) =>
       insert(
-        `INSERT INTO exercises (module_id, title, difficulty, status, visibility, assessment_overrides)
-         VALUES ($1, $2, 'beginner', $3, $4, '{"gradingStrategy": "binary"}')`,
-        [moduleId, title, status, visibility],
+        `INSERT INTO exercises (module_id, title, difficulty, status, visibility, assessment_profile_id, assessment_overrides)
+         VALUES ($1, $2, 'beginner', $3, $4, $5, '{"gradingStrategy": "binary"}')`,
+        [moduleId, title, status, visibility, assessmentProfileId],
       );
 
     ids.public = await exercise('Public', 'published', 'public');

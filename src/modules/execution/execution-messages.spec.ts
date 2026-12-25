@@ -7,6 +7,7 @@ import {
   InvalidMessageError,
   jobBudgetMs,
   MESSAGE_VERSION,
+  parseCancellationMessage,
   parseCleanupMessage,
   parseJobMessage,
   parseResultMessage,
@@ -48,6 +49,12 @@ describe('parseJobMessage', () => {
     expect(parseJobMessage(job)).toBe(job);
   });
 
+  it('accepts a job with a time budget', () => {
+    expect(parseJobMessage({ ...job, timeBudgetMs: 60_000 })).toMatchObject({
+      timeBudgetMs: 60_000,
+    });
+  });
+
   it('accepts a job that stops on the first failed run', () => {
     expect(parseJobMessage({ ...job, stopOnFailure: true })).toMatchObject({
       stopOnFailure: true,
@@ -84,6 +91,11 @@ describe('parseJobMessage', () => {
       { stopOnFailure: 'yes' },
       'stopOnFailure must be a boolean',
     ],
+    [
+      'a zero time budget',
+      { timeBudgetMs: 0 },
+      'timeBudgetMs must be a positive integer',
+    ],
   ])('rejects %s', (_case, change, problem) => {
     expect(() => parseJobMessage({ ...job, ...change })).toThrow(
       expect.objectContaining({ problems: [problem] }),
@@ -99,6 +111,12 @@ describe('parseResultMessage', () => {
   it.each([
     { type: 'started', startedAt: '2026-01-01T00:00:00Z', leaseMs: 1000 },
     { type: 'completed', finishedAt: '2026-01-01T00:00:00Z', runs: [] },
+    {
+      type: 'completed',
+      finishedAt: '2026-01-01T00:00:00Z',
+      runs: [],
+      timeBudgetExhausted: true,
+    },
     {
       type: 'failed',
       finishedAt: '2026-01-01T00:00:00Z',
@@ -123,11 +141,29 @@ describe('parseResultMessage', () => {
       'runs must be a list of results',
     ],
     [{ type: 'failed', failure: { reason: 'oops' } }, 'failure is malformed'],
+    [
+      { type: 'completed', runs: [], timeBudgetExhausted: 'yes' },
+      'timeBudgetExhausted must be a boolean',
+    ],
     [{ type: 'paused' }, 'type is unknown'],
   ])('rejects %j', (event, problem) => {
     expect(() => parseResultMessage({ ...result, ...event })).toThrow(
       expect.objectContaining({ problems: [problem] }),
     );
+  });
+});
+
+describe('parseCancellationMessage', () => {
+  it('accepts a job id', () => {
+    const message = { version: MESSAGE_VERSION, jobId: ids.jobId };
+
+    expect(parseCancellationMessage(message)).toBe(message);
+  });
+
+  it('rejects a job id that is not a UUID', () => {
+    expect(() =>
+      parseCancellationMessage({ version: MESSAGE_VERSION, jobId: 'x' }),
+    ).toThrow(InvalidMessageError);
   });
 });
 

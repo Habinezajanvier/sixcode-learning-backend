@@ -14,6 +14,10 @@ export const QUEUES = {
   CLEANUP: 'execution.cleanup',
 } as const;
 
+export const EXCHANGES = {
+  CANCELLATIONS: 'execution.cancellations',
+} as const;
+
 export interface PlannedRun {
   position: number;
   testCaseId: string | null;
@@ -32,6 +36,7 @@ export interface ExecutionJobMessage {
   files: SourceFile[];
   runs: PlannedRun[];
   stopOnFailure?: boolean;
+  timeBudgetMs?: number;
 }
 
 export interface CompletedRun {
@@ -58,7 +63,12 @@ interface ResultBase {
 export type ExecutionResultMessage = ResultBase &
   (
     | { type: 'started'; startedAt: string; leaseMs: number }
-    | { type: 'completed'; finishedAt: string; runs: CompletedRun[] }
+    | {
+        type: 'completed';
+        finishedAt: string;
+        runs: CompletedRun[];
+        timeBudgetExhausted?: boolean;
+      }
     | { type: 'failed'; finishedAt: string; failure: ExecutionFailure }
   );
 
@@ -66,6 +76,11 @@ export interface ExecutionCleanupMessage {
   version: typeof MESSAGE_VERSION;
   provider: ExecutionProvider;
   references: string[];
+}
+
+export interface ExecutionCancellationMessage {
+  version: typeof MESSAGE_VERSION;
+  jobId: string;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -186,6 +201,13 @@ export function parseJobMessage(value: unknown): ExecutionJobMessage {
       typeof value.stopOnFailure === 'boolean',
     'stopOnFailure must be a boolean',
   );
+  check(
+    problems,
+    value.timeBudgetMs === undefined ||
+      (Number.isInteger(value.timeBudgetMs) &&
+        (value.timeBudgetMs as number) > 0),
+    'timeBudgetMs must be a positive integer',
+  );
 
   if (problems.length) throw new InvalidMessageError(problems);
 
@@ -237,6 +259,12 @@ export function parseResultMessage(value: unknown): ExecutionResultMessage {
         ),
       'runs must be a list of results',
     );
+    check(
+      problems,
+      value.timeBudgetExhausted === undefined ||
+        typeof value.timeBudgetExhausted === 'boolean',
+      'timeBudgetExhausted must be a boolean',
+    );
   } else if (value.type === 'failed') {
     const failure = value.failure;
     check(
@@ -274,4 +302,19 @@ export function parseCleanupMessage(value: unknown): ExecutionCleanupMessage {
   }
 
   return value as unknown as ExecutionCleanupMessage;
+}
+
+export function parseCancellationMessage(
+  value: unknown,
+): ExecutionCancellationMessage {
+  if (
+    !record(value) ||
+    value.version !== MESSAGE_VERSION ||
+    typeof value.jobId !== 'string' ||
+    !UUID.test(value.jobId)
+  ) {
+    throw new InvalidMessageError(['cancellation message is malformed']);
+  }
+
+  return value as unknown as ExecutionCancellationMessage;
 }

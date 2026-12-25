@@ -14,7 +14,10 @@ import { SubmissionEntity } from '@/database/models/submissions.models';
 import { paginate } from '@/helpers/pagination.helper';
 import { findOneOrFail } from '@/helpers/repository.helper';
 import { AssessmentService } from '../assessment/assessment.service';
-import { transitionSubmission } from '../submissions/submission-lifecycle';
+import {
+  type GradedSubmission,
+  SubmissionLifecycleService,
+} from '../submission-lifecycle/submission-lifecycle.service';
 import { AssignReviewDto } from './dto/assign-review.dto';
 import { CancelReviewDto } from './dto/cancel-review.dto';
 import { CompleteReviewDto } from './dto/complete-review.dto';
@@ -38,6 +41,8 @@ export class ReviewsService {
     private readonly reviewRepo: Repository<ManualReviewEntity>,
 
     private readonly assessmentService: AssessmentService,
+
+    private readonly lifecycle: SubmissionLifecycleService,
   ) {}
 
   findAll(query: GetReviewsDto) {
@@ -86,7 +91,7 @@ export class ReviewsService {
   }
 
   complete(id: string, reviewerReference: string, dto: CompleteReviewDto) {
-    return this.withPendingReview(id, async (manager, review) => {
+    return this.withPendingReview(id, async (manager, review, graded) => {
       if (
         review.reviewerReference &&
         review.reviewerReference !== reviewerReference
@@ -96,14 +101,16 @@ export class ReviewsService {
         );
       }
 
-      const settings = await this.awaitingSubmission(manager, review);
+      const submission = await this.awaitingSubmission(manager, review);
+      const settings = submission.assessmentSettings!;
       this.assertScore(dto.awardedScore, review.maxScore, settings);
 
       const percentage = scorePercentage(dto.awardedScore, review.maxScore);
       const passed = isPassing(percentage, settings.passingPercentage);
       const comments = dto.comments?.trim() || null;
 
-      await this.grade(manager, review, {
+      graded.push(submission);
+      await this.grade(manager, review, submission, {
         score: dto.awardedScore,
         passed,
         feedback: comments,
@@ -122,7 +129,7 @@ export class ReviewsService {
   }
 
   cancel(id: string, cancelledBy: string, dto: CancelReviewDto) {
-    return this.withPendingReview(id, async (manager, review) => {
+    return this.withPendingReview(id, async (manager, review, graded) => {
       const result = await manager.findOneByOrFail(AssessmentResultEntity, {
         id: review.assessmentResultId,
       });
@@ -132,8 +139,9 @@ export class ReviewsService {
         );
       }
 
-      await this.awaitingSubmission(manager, review);
-      await this.grade(manager, review, {
+      const submission = await this.awaitingSubmission(manager, review);
+      graded.push(submission);
+      await this.grade(manager, review, submission, {
         score: result.score,
         passed: result.passed,
         feedback: null,
@@ -160,22 +168,37 @@ export class ReviewsService {
     );
   }
 
-  private withPendingReview<T>(
+  private async withPendingReview<T>(
     id: string,
-    work: (manager: EntityManager, review: ManualReviewEntity) => Promise<T>,
+    work: (
+      manager: EntityManager,
+      review: ManualReviewEntity,
+      graded: GradedSubmission[],
+    ) => Promise<T>,
   ) {
-    return this.reviewRepo.manager.transaction(async (manager) => {
-      const review = await findOneOrFail(
-        manager.getRepository(ManualReviewEntity),
-        { where: { id }, lock: { mode: 'pessimistic_write' } },
-        'Review',
-      );
-      if (review.status !== ReviewStatus.PENDING) {
-        throw new ConflictException(`This review is already ${review.status}`);
-      }
+    const graded: GradedSubmission[] = [];
+    const outcome = await this.reviewRepo.manager.transaction(
+      async (manager) => {
+        const review = await findOneOrFail(
+          manager.getRepository(ManualReviewEntity),
+          { where: { id }, lock: { mode: 'pessimistic_write' } },
+          'Review',
+        );
+        if (review.status !== ReviewStatus.PENDING) {
+          throw new ConflictException(
+            `This review is already ${review.status}`,
+          );
+        }
 
-      return work(manager, review);
-    });
+        return work(manager, review, graded);
+      },
+    );
+
+    for (const submission of graded) {
+      await this.lifecycle.refreshProgress(submission);
+    }
+
+    return outcome;
   }
 
   private async awaitingSubmission(
@@ -184,31 +207,33 @@ export class ReviewsService {
   ) {
     const submission = await manager.findOneOrFail(SubmissionEntity, {
       where: { id: review.submissionId },
-      select: { id: true, status: true, assessmentSettings: true },
+      select: {
+        id: true,
+        status: true,
+        learnerReference: true,
+        exerciseId: true,
+        assessmentSettings: true,
+      },
       lock: { mode: 'pessimistic_write' },
     });
     if (submission.status !== SubmissionStatus.AWAITING_REVIEW) {
       throw new ConflictException('The submission is not awaiting review');
     }
 
-    return submission.assessmentSettings!;
+    return submission;
   }
 
-  private grade(
+  private async grade(
     manager: EntityManager,
     review: ManualReviewEntity,
+    submission: GradedSubmission,
     outcome: { score: number; passed: boolean; feedback: string | null },
   ) {
-    return transitionSubmission(
-      manager,
-      review.submissionId,
-      outcome.passed ? SubmissionStatus.ACCEPTED : SubmissionStatus.REJECTED,
-      {
-        ...outcome,
-        maxScore: review.maxScore,
-        currentAssessmentResultId: review.assessmentResultId,
-      },
-    );
+    await this.lifecycle.recordGrade(manager, submission, {
+      ...outcome,
+      maxScore: review.maxScore,
+      assessmentResultId: review.assessmentResultId,
+    });
   }
 
   private assertScore(

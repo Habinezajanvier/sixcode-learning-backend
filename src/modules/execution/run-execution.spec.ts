@@ -6,7 +6,7 @@ import {
 } from '../../../test/support/execution';
 import type { ExecutionRequest } from './execution-provider';
 import { ProviderErrorKind } from './execution-provider.error';
-import { runExecution } from './run-execution';
+import { ExecutionCancelledError, runExecution } from './run-execution';
 
 const request: ExecutionRequest = {
   correlationId: 'job-1',
@@ -52,6 +52,24 @@ describe('runExecution', () => {
       stdout: 'hell',
       outputTruncated: true,
     });
+  });
+
+  it('cancels the provider run when asked to stop', async () => {
+    const provider = new FakeExecutionProvider({ pollsUntilFinished: 100 });
+    const controller = new AbortController();
+
+    const run = runExecution(provider, request, {
+      deadlineMs: 5000,
+      signal: controller.signal,
+      sleep: () => {
+        controller.abort();
+        return Promise.resolve();
+      },
+    });
+
+    await expect(run).rejects.toThrow(ExecutionCancelledError);
+    await expect(run).rejects.toMatchObject({ reference: 'run-1' });
+    expect(provider.cancelled).toEqual(['run-1']);
   });
 
   it('cancels and reports a retryable timeout when the provider is too slow', async () => {

@@ -124,10 +124,13 @@ export class AssessmentService {
       AssessmentProfileVersionEntity,
       { id: submission.assessmentProfileVersionId },
     );
+    const { job, runs } = await this.latestExecution(manager, submissionId);
+
     return evaluateAssessment({
       settings: submission.assessmentSettings,
       testCases: version.snapshot.testCases,
-      runs: await this.latestRuns(manager, submissionId),
+      runs,
+      timeBudgetExhausted: job?.timeBudgetExhausted ?? false,
     });
   }
 
@@ -191,22 +194,23 @@ export class AssessmentService {
     return {
       result,
       testCases: version.snapshot.testCases,
-      runs: await this.latestRuns(manager, result.submissionId),
+      runs: (await this.latestExecution(manager, result.submissionId)).runs,
     };
   }
 
-  private async latestRuns(manager: EntityManager, submissionId: string) {
+  private async latestExecution(manager: EntityManager, submissionId: string) {
     const job = await manager.findOne(ExecutionJobEntity, {
       where: { submissionId, status: ExecutionJobStatus.SUCCEEDED },
       order: { attempt: 'DESC' },
     });
-
-    return job
-      ? manager.find(ExecutionRunEntity, {
+    const runs = job
+      ? await manager.find(ExecutionRunEntity, {
           where: { executionJobId: job.id },
           order: { position: 'ASC' },
         })
       : [];
+
+    return { job, runs };
   }
 }
 

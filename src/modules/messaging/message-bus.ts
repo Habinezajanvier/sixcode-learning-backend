@@ -18,6 +18,12 @@ export interface MessageBus {
     handler: MessageHandler,
     prefetch?: number,
   ): Promise<void>;
+  broadcast(
+    exchange: string,
+    message: object,
+    options: PublishOptions,
+  ): Promise<void>;
+  subscribe(exchange: string, handler: MessageHandler): Promise<void>;
   isConnected(): boolean;
   stopConsuming(timeoutMs: number): Promise<boolean>;
 }

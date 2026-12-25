@@ -30,6 +30,14 @@ export class InMemoryMessageBus implements MessageBus {
     return Promise.resolve();
   }
 
+  broadcast(exchange: string, message: object, options: PublishOptions) {
+    return this.publish(exchange, message, options);
+  }
+
+  subscribe(exchange: string, handler: MessageHandler) {
+    return this.consume(exchange, handler);
+  }
+
   consume(queue: string, handler: MessageHandler) {
     this.handlers.set(queue, handler);
     return Promise.resolve();

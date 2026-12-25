@@ -78,6 +78,17 @@ export class WorkerMetrics {
     }
   }
 
+  jobCancelled(durationMs?: number) {
+    this.registry.inc(JOBS, { outcome: 'cancelled', reason: 'none' });
+    if (durationMs !== undefined) {
+      this.registry.observe(
+        DURATION,
+        { outcome: 'cancelled' },
+        durationMs / 1000,
+      );
+    }
+  }
+
   jobRejected() {
     this.registry.inc(JOBS, { outcome: 'rejected', reason: 'invalid_job' });
   }

@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
 import { SubmissionStatus } from '@/common/constants.common';
@@ -67,8 +67,16 @@ describe('submissions', () => {
       [ids.exercise, ids.python],
     );
     ids.noLanguage = await insert(
-      `INSERT INTO exercises (module_id, title, difficulty, status) VALUES ($1, 'No language', 'beginner', 'published')`,
+      `INSERT INTO exercises (module_id, title, difficulty, status, assessment_profile_id) VALUES ($1, 'No language', 'beginner', 'published', $2)`,
+      [moduleId, assessmentProfileId],
+    );
+    ids.unassessed = await insert(
+      `INSERT INTO exercises (module_id, title, difficulty, status) VALUES ($1, 'Unassessed', 'beginner', 'published')`,
       [moduleId],
+    );
+    await insert(
+      `INSERT INTO exercise_languages (exercise_id, execution_profile_id, is_default) VALUES ($1, $2, true)`,
+      [ids.unassessed, ids.python],
     );
   });
 
@@ -150,6 +158,14 @@ describe('submissions', () => {
     it('rejects an exercise without a language to run in', async () => {
       await expect(create('a', { exerciseId: ids.noLanguage })).rejects.toThrow(
         'This exercise has no language to run submissions in',
+      );
+    });
+
+    it('rejects an exercise without an assessment', async () => {
+      await expect(create('a', { exerciseId: ids.unassessed })).rejects.toThrow(
+        new BadRequestException(
+          'This exercise is not assessed, so it does not accept submissions',
+        ),
       );
     });
 

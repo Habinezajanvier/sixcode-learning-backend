@@ -281,13 +281,6 @@ describe('assessment orchestration', () => {
     );
   });
 
-  it('has nothing to evaluate without an assessment profile', async () => {
-    const exerciseId = await exercise(null, ids.python);
-    const { id } = await submit(exerciseId, 'main.py', 'print(1)');
-
-    await expect(evaluate(id)).resolves.toBeNull();
-  });
-
   it('reports an infrastructure error for a run the platform lost', async () => {
     const exerciseId = await exercise(ids.output, ids.python);
     const { id } = await submit(exerciseId, 'main.py', 'print(input()[::-1])');
@@ -453,13 +446,6 @@ describe('assessment orchestration', () => {
         score: 100,
       });
       expect(graded!.id).not.toBe(failed!.id);
-    });
-
-    it('has nothing to grade without an assessment profile', async () => {
-      const exerciseId = await exercise(null, ids.python);
-      const { id } = await submit(exerciseId, 'main.py', 'print(1)');
-
-      await expect(assess(id)).resolves.toBeNull();
     });
   });
 

@@ -85,6 +85,12 @@ const MESSAGES: Partial<Record<AssessmentStatus, string>> = {
     'Your submission could not be assessed because of a platform problem. This does not count against you.',
 };
 
+const FAILURE_MESSAGES: Record<string, string> = {
+  [AssessmentFailureReason.COMPILATION_ERROR]: 'Your code did not compile',
+  [AssessmentFailureReason.ASSESSMENT_TIMEOUT]:
+    'Your program ran out of time before every test could run',
+};
+
 export function assessmentFeedback({
   result,
   testCases,
@@ -108,9 +114,8 @@ export function assessmentFeedback({
     message: review
       ? null
       : (MESSAGES[result.status] ??
-        (result.failureReason === AssessmentFailureReason.COMPILATION_ERROR
-          ? 'Your code did not compile'
-          : null)),
+        FAILURE_MESSAGES[result.failureReason ?? ''] ??
+        null),
     feedback: review ? review.comments : result.feedback,
     evaluatedAt: review ? review.reviewedAt : result.completedAt,
   };

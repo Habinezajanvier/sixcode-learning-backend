@@ -9,6 +9,7 @@ import {
   PublicationStatus,
 } from '@/common/constants.common';
 import { CourseEntity } from '@/database/models/courses.models';
+import { ExerciseEntity } from '@/database/models/exercises.models';
 import { LearningPathEntity } from '@/database/models/learning-paths.models';
 import { LessonEntity } from '@/database/models/lessons.models';
 import {
@@ -233,6 +234,53 @@ export class ProgressService {
     );
 
     return attempts;
+  }
+
+  async recordExerciseResult(
+    manager: EntityManager,
+    grade: {
+      learnerReference: string;
+      exerciseId: string;
+      submissionId: string;
+      score: number;
+      passed: boolean;
+    },
+  ) {
+    await manager.query(
+      `UPDATE exercise_progress SET
+        best_submission_id = CASE
+          WHEN best_score IS NULL OR $3 > best_score THEN $4
+          ELSE best_submission_id END,
+        best_score = GREATEST(COALESCE(best_score, $3), $3),
+        status = CASE WHEN $5 THEN $6 ELSE status END,
+        passed_at = CASE WHEN $5 AND passed_at IS NULL THEN now() ELSE passed_at END,
+        updated_at = now()
+      WHERE learner_reference = $1 AND exercise_id = $2`,
+      [
+        grade.learnerReference,
+        grade.exerciseId,
+        grade.score,
+        grade.submissionId,
+        grade.passed,
+        ExerciseProgressStatus.PASSED,
+      ],
+    );
+  }
+
+  async refreshExerciseEnrollment(
+    learnerReference: string,
+    exerciseId: string,
+  ) {
+    const exercise = await this.courseRepo.manager.findOne(ExerciseEntity, {
+      where: { id: exerciseId },
+      relations: { module: { course: true } },
+    });
+    if (!exercise) return;
+
+    await this.refreshEnrollment(
+      learnerReference,
+      exercise.module.course.learningPathId,
+    );
   }
 
   private async refreshEnrollment(

@@ -223,6 +223,43 @@ describe('evaluateAssessment', () => {
     });
   });
 
+  it('fails the tests that never ran once the assessment ran out of time', () => {
+    const evaluation = evaluateAssessment({
+      settings: settings(),
+      testCases: [testCase('t1'), testCase('t2'), testCase('t3')],
+      runs: [run('t1'), run('t2', { stdout: 'wrong' })],
+      timeBudgetExhausted: true,
+    });
+
+    expect(statuses(evaluation)).toEqual([
+      ['t1', PASSED, null],
+      ['t2', FAILED, TestFailureReason.WRONG_ANSWER],
+      ['t3', FAILED, TestFailureReason.TIME_LIMIT_EXCEEDED],
+    ]);
+    expect(evaluation).toMatchObject({
+      status: 'evaluated',
+      failureReason: AssessmentFailureReason.ASSESSMENT_TIMEOUT,
+      failedTests: 2,
+      erroredTests: 0,
+    });
+    expect(evaluation.outcomes[2].message).toBe(
+      'Not run because the assessment ran out of time',
+    );
+  });
+
+  it('reports a compilation error before running out of time', () => {
+    const evaluation = evaluateAssessment({
+      settings: settings(),
+      testCases: [testCase('t1'), testCase('t2')],
+      runs: [run('t1', { status: ExecutionRunStatus.COMPILATION_ERROR })],
+      timeBudgetExhausted: true,
+    });
+
+    expect(evaluation.failureReason).toBe(
+      AssessmentFailureReason.COMPILATION_ERROR,
+    );
+  });
+
   it('skips the tests after the first failure when configured', () => {
     const evaluation = evaluateAssessment({
       settings: settings({ stopOnFirstFailure: true }),
