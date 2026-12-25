@@ -1,3 +1,4 @@
+import { ContestStatus } from '@/common/constants.common';
 import type { ContestEntity } from '@/database/models/contests.models';
 
 type Schedule = Pick<
@@ -34,6 +35,29 @@ export function scheduleErrors(schedule: Schedule) {
   }
 
   return errors;
+}
+
+export const SCHEDULED_STATUSES = [
+  ContestStatus.PUBLISHED,
+  ContestStatus.SCHEDULED,
+  ContestStatus.ACTIVE,
+];
+
+export function scheduledStatus(
+  contest: Pick<
+    ContestEntity,
+    'status' | 'startAt' | 'endAt' | 'registrationEndAt'
+  >,
+  now: Date,
+) {
+  if (!SCHEDULED_STATUSES.includes(contest.status)) return contest.status;
+  if (now >= contest.endAt) return ContestStatus.ENDED;
+  if (now >= contest.startAt) return ContestStatus.ACTIVE;
+  if (contest.registrationEndAt && now >= contest.registrationEndAt) {
+    return ContestStatus.SCHEDULED;
+  }
+
+  return ContestStatus.PUBLISHED;
 }
 
 export function clockStart(

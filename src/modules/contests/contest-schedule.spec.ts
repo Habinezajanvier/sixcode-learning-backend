@@ -1,6 +1,8 @@
+import { ContestStatus } from '@/common/constants.common';
 import {
   clockStart,
   participantDeadline,
+  scheduledStatus,
   scheduleErrors,
 } from './contest-schedule';
 
@@ -97,6 +99,52 @@ describe('clockStart', () => {
   it('never starts after the contest end', () => {
     expect(clockStart(contest, new Date('2026-01-01T13:00:00Z'))).toEqual(
       endAt,
+    );
+  });
+});
+
+describe('scheduledStatus', () => {
+  const contest = {
+    status: ContestStatus.PUBLISHED,
+    startAt,
+    endAt,
+    registrationEndAt: new Date('2026-01-01T08:00:00Z'),
+  };
+  const at = (time: string) => new Date(`2026-01-01T${time}Z`);
+
+  it.each([
+    ['07:59:59', ContestStatus.PUBLISHED],
+    ['08:00:00', ContestStatus.SCHEDULED],
+    ['09:00:00', ContestStatus.ACTIVE],
+    ['11:59:59', ContestStatus.ACTIVE],
+    ['12:00:00', ContestStatus.ENDED],
+  ])('is %s → %s', (time, status) => {
+    expect(scheduledStatus(contest, at(time))).toBe(status);
+  });
+
+  it('stays published until the start when registration stays open', () => {
+    expect(
+      scheduledStatus({ ...contest, registrationEndAt: null }, at('08:30:00')),
+    ).toBe(ContestStatus.PUBLISHED);
+  });
+
+  it('stays active while registration is still open after the start', () => {
+    expect(
+      scheduledStatus(
+        { ...contest, registrationEndAt: at('10:00:00') },
+        at('09:30:00'),
+      ),
+    ).toBe(ContestStatus.ACTIVE);
+  });
+
+  it.each([
+    ContestStatus.DRAFT,
+    ContestStatus.CANCELLED,
+    ContestStatus.ENDED,
+    ContestStatus.FINALIZED,
+  ])('leaves a %s contest alone', (status) => {
+    expect(scheduledStatus({ ...contest, status }, at('10:00:00'))).toBe(
+      status,
     );
   });
 });
