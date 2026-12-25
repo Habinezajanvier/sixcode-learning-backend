@@ -14,9 +14,9 @@ import { ApiHeader, ApiTags } from '@nestjs/swagger';
 
 import { IdempotencyKey } from '@/common/decorators/idempotency-key.decorator';
 import { CurrentUser } from '@/common/decorators/user.decorator';
-import { PaginationDto } from '@/common/pagination.dto';
 import { ContestParticipationService } from './contest-participation.service';
 import { CreateContestSubmissionDto } from './dto/create-contest-submission.dto';
+import { GetContestSubmissionsDto } from './dto/get-contest-submissions.dto';
 import { RegisterContestDto } from './dto/register-contest.dto';
 
 @ApiTags('Contest participation')
@@ -72,8 +72,21 @@ export class ContestParticipationController {
   findSubmissions(
     @CurrentUser('id') learner: string,
     @Param('id', ParseUUIDPipe) id: string,
-    @Query() query: PaginationDto,
+    @Query() query: GetContestSubmissionsDto,
   ) {
     return this.participationService.findSubmissions(learner, id, query);
+  }
+
+  @Get('submissions/:contestSubmissionId')
+  findSubmission(
+    @CurrentUser('id') learner: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('contestSubmissionId', ParseUUIDPipe) contestSubmissionId: string,
+  ) {
+    return this.participationService.findSubmission(
+      learner,
+      id,
+      contestSubmissionId,
+    );
   }
 }

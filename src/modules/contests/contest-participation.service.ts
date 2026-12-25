@@ -18,7 +18,6 @@ import {
   LateSubmissionPolicy,
   SubmissionContext,
 } from '@/common/constants.common';
-import { PaginationDto } from '@/common/pagination.dto';
 import {
   ContestEntity,
   ContestEventEntity,
@@ -30,14 +29,17 @@ import { EnrollmentEntity } from '@/database/models/progress.models';
 import { isUniqueViolation } from '@/helpers/database-error.helper';
 import { paginate } from '@/helpers/pagination.helper';
 import { findOneOrFail } from '@/helpers/repository.helper';
+import { SubmissionHistoryService } from '../submissions/submission-history.service';
 import { SubmissionsService } from '../submissions/submissions.service';
 import { inviteCodeMatches } from './contest-invites';
+import { NOT_COUNTED } from './contest-entries';
 import {
   clockStart,
   participantDeadline,
   scheduledStatus,
 } from './contest-schedule';
 import { CreateContestSubmissionDto } from './dto/create-contest-submission.dto';
+import { GetContestSubmissionsDto } from './dto/get-contest-submissions.dto';
 
 const OPEN_FOR_REGISTRATION = [
   ContestStatus.PUBLISHED,
@@ -63,6 +65,8 @@ export class ContestParticipationService {
     private readonly contestSubmissionRepo: Repository<ContestSubmissionEntity>,
 
     private readonly submissionsService: SubmissionsService,
+
+    private readonly history: SubmissionHistoryService,
   ) {}
 
   register(learnerReference: string, contestId: string, inviteCode?: string) {
@@ -218,12 +222,13 @@ export class ContestParticipationService {
           throw new BadRequestException('Your contest time is over');
         }
 
-        const attempts = await manager.countBy(ContestSubmissionEntity, {
-          contestParticipantId: participant.id,
-          contestExerciseId: contestExercise.id,
-        });
+        const { attempts, counted } = await this.attempts(
+          manager,
+          participant.id,
+          contestExercise.id,
+        );
 
-        if (contest.submissionLimit && attempts >= contest.submissionLimit) {
+        if (contest.submissionLimit && counted >= contest.submissionLimit) {
           throw new BadRequestException(
             'You have reached the submission limit for this exercise',
           );
@@ -350,17 +355,61 @@ export class ContestParticipationService {
   findSubmissions(
     learnerReference: string,
     contestId: string,
-    query: PaginationDto,
+    query: GetContestSubmissionsDto,
   ) {
-    const qb = this.contestSubmissionRepo
+    const qb = this.entries(learnerReference, contestId);
+
+    if (query.contestExerciseId) {
+      qb.andWhere('contestSubmission.contestExerciseId = :contestExerciseId', {
+        contestExerciseId: query.contestExerciseId,
+      });
+    }
+
+    return paginate(qb, query, 'submittedAt');
+  }
+
+  async findSubmission(
+    learnerReference: string,
+    contestId: string,
+    id: string,
+  ) {
+    const entry = await this.entries(learnerReference, contestId)
+      .andWhere('contestSubmission.id = :id', { id })
+      .getOne();
+
+    if (!entry) throw new NotFoundException('Contest submission not found');
+
+    return {
+      ...entry,
+      submission: await this.history.findOne(
+        learnerReference,
+        entry.submissionId,
+      ),
+    };
+  }
+
+  private entries(learnerReference: string, contestId: string) {
+    return this.contestSubmissionRepo
       .createQueryBuilder('contestSubmission')
       .innerJoin('contestSubmission.contestParticipant', 'participant')
+      .innerJoin('contestSubmission.contestExercise', 'contestExercise')
+      .innerJoin('contestExercise.exercise', 'exercise')
+      .innerJoin('contestSubmission.submission', 'submission')
+      .addSelect([
+        'contestExercise.id',
+        'contestExercise.maximumScore',
+        'exercise.id',
+        'exercise.title',
+        'submission.id',
+        'submission.status',
+        'submission.score',
+        'submission.maxScore',
+        'submission.passed',
+      ])
       .where('contestSubmission.contestId = :contestId', { contestId })
       .andWhere('participant.learnerReference = :learnerReference', {
         learnerReference,
       });
-
-    return paginate(qb, query, 'submittedAt');
   }
 
   private async lockContest(manager: EntityManager, contestId: string) {
@@ -406,6 +455,31 @@ export class ContestParticipationService {
     ) {
       throw new BadRequestException('Registration for this contest is closed');
     }
+  }
+
+  private async attempts(
+    manager: EntityManager,
+    contestParticipantId: string,
+    contestExerciseId: string,
+  ) {
+    const [row] = await manager
+      .createQueryBuilder(ContestSubmissionEntity, 'entry')
+      .innerJoin('entry.submission', 'submission')
+      .select('COUNT(*)::int', 'attempts')
+      .addSelect(
+        'COUNT(*) FILTER (WHERE NOT (submission.status = ANY(:notCounted)))::int',
+        'counted',
+      )
+      .where('entry.contestParticipantId = :contestParticipantId', {
+        contestParticipantId,
+      })
+      .andWhere('entry.contestExerciseId = :contestExerciseId', {
+        contestExerciseId,
+      })
+      .setParameter('notCounted', NOT_COUNTED)
+      .getRawMany<{ attempts: number; counted: number }>();
+
+    return row;
   }
 
   private async assertEligible(

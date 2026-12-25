@@ -2,6 +2,7 @@ import type { EntityManager } from 'typeorm';
 
 import { SubmissionStatus } from '@/common/constants.common';
 import { SubmissionEntity } from '@/database/models/submissions.models';
+import { syncContestEntry } from '../contests/contest-entries';
 
 const {
   PENDING,
@@ -78,6 +79,9 @@ export async function transitionSubmission(
     .where('id = :id', { id })
     .andWhere('status IN (:...from)', { from: statusesLeadingTo(status) })
     .execute();
+  const changed = result.affected === 1;
 
-  return result.affected === 1;
+  if (changed) await syncContestEntry(manager, id);
+
+  return changed;
 }
