@@ -23,6 +23,7 @@ import {
 } from './dto/contest-exercise.dto';
 import { CancelContestDto } from './dto/cancel-contest.dto';
 import { CreateContestDto } from './dto/create-contest.dto';
+import { DisqualifyParticipantDto } from './dto/disqualify-participant.dto';
 import {
   GetContestParticipantsDto,
   GetContestsDto,
@@ -143,6 +144,29 @@ export class ContestsController {
     @Query() query: GetContestParticipantsDto,
   ) {
     return this.contestsService.findParticipants(id, query);
+  }
+
+  @Permissions(Permission.ACADEMY)
+  @Post(':id/participants/:participantId/disqualify')
+  @HttpCode(HttpStatus.OK)
+  disqualify(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('participantId', ParseUUIDPipe) participantId: string,
+    @CurrentUser('id') user: string,
+    @Body() dto: DisqualifyParticipantDto,
+  ) {
+    return this.contestsService.disqualify(id, participantId, user, dto);
+  }
+
+  @Permissions(Permission.ACADEMY)
+  @Post(':id/participants/:participantId/reinstate')
+  @HttpCode(HttpStatus.OK)
+  reinstate(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('participantId', ParseUUIDPipe) participantId: string,
+    @CurrentUser('id') user: string,
+  ) {
+    return this.contestsService.reinstate(id, participantId, user);
   }
 
   @Get(':id/leaderboard')

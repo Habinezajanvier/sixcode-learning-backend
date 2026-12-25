@@ -21,7 +21,9 @@ import {
   ContestExerciseEntity,
   ContestParticipantEntity,
   ContestResultEntity,
+  ContestSubmissionEntity,
 } from '@/database/models/contests.models';
+import { LearningPathEntity } from '@/database/models/learning-paths.models';
 import { paginate } from '@/helpers/pagination.helper';
 import { hasPermission } from '@/helpers/permission.helper';
 import { findOneOrFail } from '@/helpers/repository.helper';
@@ -43,6 +45,7 @@ import {
   UpdateContestExerciseDto,
 } from './dto/contest-exercise.dto';
 import { CreateContestDto } from './dto/create-contest.dto';
+import { DisqualifyParticipantDto } from './dto/disqualify-participant.dto';
 import {
   GetContestParticipantsDto,
   GetContestsDto,
@@ -52,6 +55,7 @@ import { UpdateContestDto } from './dto/update-contest.dto';
 const DELETABLE_STATUSES = [ContestStatus.DRAFT, ContestStatus.CANCELLED];
 const BEFORE_START = [ContestStatus.PUBLISHED, ContestStatus.SCHEDULED];
 const INVITES_ROTATABLE = [ContestStatus.DRAFT, ...SCHEDULED_STATUSES];
+const CLOSED = [ContestStatus.FINALIZED, ContestStatus.CANCELLED];
 const COMPETING = [
   ContestParticipantStatus.REGISTERED,
   ContestParticipantStatus.ACTIVE,
@@ -110,13 +114,14 @@ export class ContestsService {
     private readonly eventRepo: Repository<ContestEventEntity>,
   ) {}
 
-  create(dto: CreateContestDto) {
+  async create(dto: CreateContestDto) {
     const contest = this.contestRepo.create({
       ...dto,
       status: ContestStatus.DRAFT,
     });
 
     this.prepare(contest);
+    await this.assertLearningPath(this.contestRepo.manager, dto.learningPathId);
 
     return this.contestRepo.save(contest);
   }
@@ -179,6 +184,7 @@ export class ContestsService {
       const contest = manager.merge(ContestEntity, current, dto);
 
       this.prepare(contest);
+      await this.assertLearningPath(manager, dto.learningPathId);
 
       return manager.save(contest);
     });
@@ -404,6 +410,80 @@ export class ContestsService {
     return paginate(qb, query);
   }
 
+  disqualify(
+    contestId: string,
+    participantId: string,
+    disqualifiedBy: string,
+    dto: DisqualifyParticipantDto,
+  ) {
+    return this.contestRepo.manager.transaction(async (manager) => {
+      const participant = await this.lockParticipant(
+        manager,
+        contestId,
+        participantId,
+      );
+
+      if (!COMPETING.includes(participant.status)) {
+        throw new ConflictException(
+          'Only a registered participant can be disqualified',
+        );
+      }
+
+      const saved = await manager.save(
+        manager.merge(ContestParticipantEntity, participant, {
+          status: ContestParticipantStatus.DISQUALIFIED,
+          disqualifiedAt: new Date(),
+          disqualificationReason: dto.reason,
+        }),
+      );
+      await this.recordEvent(
+        manager,
+        contestId,
+        ContestEventType.PARTICIPANT_DISQUALIFIED,
+        { participantId, disqualifiedBy, reason: dto.reason },
+      );
+
+      return saved;
+    });
+  }
+
+  reinstate(contestId: string, participantId: string, reinstatedBy: string) {
+    return this.contestRepo.manager.transaction(async (manager) => {
+      const participant = await this.lockParticipant(
+        manager,
+        contestId,
+        participantId,
+      );
+
+      if (participant.status !== ContestParticipantStatus.DISQUALIFIED) {
+        throw new ConflictException(
+          'Only a disqualified participant can be reinstated',
+        );
+      }
+
+      const submitted = await manager.existsBy(ContestSubmissionEntity, {
+        contestParticipantId: participantId,
+      });
+      const saved = await manager.save(
+        manager.merge(ContestParticipantEntity, participant, {
+          status: submitted
+            ? ContestParticipantStatus.ACTIVE
+            : ContestParticipantStatus.REGISTERED,
+          disqualifiedAt: null,
+          disqualificationReason: null,
+        }),
+      );
+      await this.recordEvent(
+        manager,
+        contestId,
+        ContestEventType.PARTICIPANT_REINSTATED,
+        { participantId, reinstatedBy },
+      );
+
+      return saved;
+    });
+  }
+
   async findEvents(contestId: string, query: PaginationDto) {
     await this.findById(contestId);
 
@@ -497,6 +577,38 @@ export class ContestsService {
     if (!contest) throw new NotFoundException('Contest not found');
 
     return contest;
+  }
+
+  private async lockParticipant(
+    manager: EntityManager,
+    contestId: string,
+    participantId: string,
+  ) {
+    const contest = await this.lockContest(manager, contestId);
+
+    if (CLOSED.includes(contest.status)) {
+      throw new ConflictException(
+        'Participants of a finalized or cancelled contest cannot be changed',
+      );
+    }
+
+    return findOneOrFail(
+      manager.getRepository(ContestParticipantEntity),
+      { where: { id: participantId, contestId } },
+      'Participant',
+    );
+  }
+
+  private async assertLearningPath(
+    manager: EntityManager,
+    learningPathId: string | null | undefined,
+  ) {
+    if (
+      learningPathId &&
+      !(await manager.existsBy(LearningPathEntity, { id: learningPathId }))
+    ) {
+      throw new BadRequestException('Learning path not found');
+    }
   }
 
   private async lockDraft(manager: EntityManager, id: string) {

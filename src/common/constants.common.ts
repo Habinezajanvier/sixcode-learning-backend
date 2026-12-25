@@ -271,6 +271,8 @@ export enum ContestEventType {
   STATUS_CHANGED = 'status_changed',
   PARTICIPANT_REGISTERED = 'participant_registered',
   PARTICIPANT_WITHDRAWN = 'participant_withdrawn',
+  PARTICIPANT_DISQUALIFIED = 'participant_disqualified',
+  PARTICIPANT_REINSTATED = 'participant_reinstated',
   SUBMISSION_RECEIVED = 'submission_received',
   SCORE_UPDATED = 'score_updated',
   RESULTS_FINALIZED = 'results_finalized',
