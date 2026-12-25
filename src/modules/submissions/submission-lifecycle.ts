@@ -2,7 +2,7 @@ import type { EntityManager } from 'typeorm';
 
 import { SubmissionStatus } from '@/common/constants.common';
 import { SubmissionEntity } from '@/database/models/submissions.models';
-import { syncContestEntry } from '../contests/contest-entries';
+import { syncContestEntry } from '../contests/contest-scoring';
 
 const {
   PENDING,
