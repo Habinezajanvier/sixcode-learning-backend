@@ -120,11 +120,15 @@ export function contestsService(db: DataSource) {
   );
 }
 
-export function contestParticipationService(db: DataSource) {
+export function contestParticipationService(
+  db: DataSource,
+  bus: MessageBus = new InMemoryMessageBus(),
+) {
   return new ContestParticipationService(
     db.getRepository(ContestEntity),
     db.getRepository(ContestSubmissionEntity),
-    submissionsService(db),
+    submissionsService(db, bus),
+    submissionHistoryService(db),
   );
 }
 
