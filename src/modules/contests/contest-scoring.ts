@@ -31,6 +31,8 @@ const SYNC_CONTEST_ENTRY = `
     AND NOT "entry"."is_late"
   RETURNING "entry"."status", "entry"."contest_id", "entry"."contest_participant_id", "entry"."contest_exercise_id"`;
 
+export const LEADERBOARD_CHANNEL = 'contest_leaderboard';
+
 const LOCK_CONTEST_SCORES = `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`;
 
 const SCORE_EXERCISE = `
@@ -130,11 +132,13 @@ export async function syncContestEntry(
     entry.contest_participant_id,
   ]);
   await manager.query(RANK_CONTEST, [entry.contest_id]);
+  await announceLeaderboard(manager, entry.contest_id);
 }
 
 export async function rankContest(manager: EntityManager, contestId: string) {
   await lockContestScores(manager, contestId);
   await manager.query(RANK_CONTEST, [contestId]);
+  await announceLeaderboard(manager, contestId);
 }
 
 export async function finalizeContestResults(
@@ -151,4 +155,14 @@ export async function lockContestScores(
   contestId: string,
 ) {
   await manager.query(LOCK_CONTEST_SCORES, [contestId]);
+}
+
+export async function announceLeaderboard(
+  manager: EntityManager,
+  contestId: string,
+) {
+  await manager.query(`SELECT pg_notify($1, $2)`, [
+    LEADERBOARD_CHANNEL,
+    contestId,
+  ]);
 }

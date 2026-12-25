@@ -5,15 +5,20 @@ import {
   ContestEntity,
   ContestEventEntity,
   ContestExerciseEntity,
+  ContestExerciseScoreEntity,
   ContestParticipantEntity,
   ContestResultEntity,
   ContestSubmissionEntity,
 } from '@/database/models/contests.models';
+import { AuthModule } from '../auth/auth.module';
 import { SubmissionsModule } from '../submissions/submissions.module';
+import { ContestLeaderboardService } from './contest-leaderboard.service';
 import { ContestParticipationController } from './contest-participation.controller';
 import { ContestParticipationService } from './contest-participation.service';
 import { ContestsController } from './contests.controller';
 import { ContestsService } from './contests.service';
+import { LeaderboardGateway } from './leaderboard.gateway';
+import { LeaderboardListener } from './leaderboard-listener.service';
 
 @Module({
   imports: [
@@ -23,12 +28,20 @@ import { ContestsService } from './contests.service';
       ContestParticipantEntity,
       ContestSubmissionEntity,
       ContestResultEntity,
+      ContestExerciseScoreEntity,
       ContestEventEntity,
     ]),
+    AuthModule,
     SubmissionsModule,
   ],
   controllers: [ContestsController, ContestParticipationController],
-  providers: [ContestsService, ContestParticipationService],
+  providers: [
+    ContestsService,
+    ContestParticipationService,
+    ContestLeaderboardService,
+    LeaderboardListener,
+    LeaderboardGateway,
+  ],
   exports: [ContestsService],
 })
 export class ContestsModule {}

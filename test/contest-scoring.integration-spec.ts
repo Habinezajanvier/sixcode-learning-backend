@@ -14,10 +14,12 @@ import {
 } from '@/modules/execution/execution-messages';
 import { ContestParticipationService } from '@/modules/contests/contest-participation.service';
 import { syncContestEntry } from '@/modules/contests/contest-scoring';
+import { LeaderboardListener } from '@/modules/contests/leaderboard-listener.service';
 import { ContestsService } from '@/modules/contests/contests.service';
 import { SubmissionLifecycleService } from '@/modules/submission-lifecycle/submission-lifecycle.service';
 import { SubmissionsService } from '@/modules/submissions/submissions.service';
 import { insert as insertRow, latestDataSource } from './support/database';
+import { asLearner } from './support/learners';
 import { providerResult } from './support/execution';
 import { InMemoryMessageBus } from './support/message-bus';
 import { seedModule } from './support/seed';
@@ -94,7 +96,7 @@ describe('contest scoring', () => {
 
   const competitor = async (contestId: string) => {
     const learner = `scorer-${++learners}`;
-    const { id } = await participation.register(learner, contestId);
+    const { id } = await participation.register(asLearner(learner), contestId);
     return { learner, participantId: id };
   };
 
@@ -103,7 +105,7 @@ describe('contest scoring', () => {
     contestId: string,
     contestExerciseId: string,
   ) =>
-    participation.submit(learner, contestId, {
+    participation.submit(asLearner(learner), contestId, {
       contestExerciseId,
       sourceSnapshot: [{ path: 'main.py', content: 'print(input()[::-1])' }],
     });
@@ -461,6 +463,32 @@ describe('contest scoring', () => {
         lastImprovedAt: before?.lastImprovedAt,
         rank: 1,
       });
+    });
+
+    it('announces the new standings once a score is committed', async () => {
+      process.env.LEADERBOARD_PUSH_INTERVAL_MS = '20';
+      const listener = new LeaderboardListener(db);
+      const announced: string[] = [];
+      listener.onChange((contestId) => {
+        announced.push(contestId);
+        return Promise.resolve();
+      });
+      await listener.listen();
+      try {
+        const { contestId, first } = await contest();
+        const { learner } = await competitor(contestId);
+
+        await complete((await submit(learner, contestId, first)).submissionId);
+
+        const deadline = Date.now() + 3000;
+        while (!announced.includes(contestId) && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        expect(announced).toContain(contestId);
+      } finally {
+        await listener.onApplicationShutdown();
+        delete process.env.LEADERBOARD_PUSH_INTERVAL_MS;
+      }
     });
 
     it('keeps totals and ranks consistent under concurrent results', async () => {

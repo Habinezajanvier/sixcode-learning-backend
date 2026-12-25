@@ -10,11 +10,15 @@ import {
   ContestEventType,
   ContestParticipantStatus,
 } from '@/common/constants.common';
-import { ContestEventEntity } from '@/database/models/contests.models';
+import {
+  ContestEventEntity,
+  ContestParticipantEntity,
+} from '@/database/models/contests.models';
 import { ContestParticipationService } from '@/modules/contests/contest-participation.service';
 import { ContestsService } from '@/modules/contests/contests.service';
 import { CreateContestDto } from '@/modules/contests/dto/create-contest.dto';
 import { insert as insertRow, latestDataSource } from './support/database';
+import { asLearner } from './support/learners';
 import { seedModule } from './support/seed';
 import {
   contestParticipationService,
@@ -109,7 +113,7 @@ describe('contest registration', () => {
       const { contestId } = await contest();
 
       await expect(
-        participation.register('anyone', contestId),
+        participation.register(asLearner('anyone'), contestId),
       ).resolves.toMatchObject({ status: ContestParticipantStatus.REGISTERED });
     });
 
@@ -123,16 +127,16 @@ describe('contest registration', () => {
       );
 
       await expect(
-        participation.register('enrolled', contestId),
+        participation.register(asLearner('enrolled'), contestId),
       ).resolves.toMatchObject({ learnerReference: 'enrolled' });
       await expect(
-        participation.register('graduate', contestId),
+        participation.register(asLearner('graduate'), contestId),
       ).resolves.toMatchObject({ learnerReference: 'graduate' });
       await expect(
-        participation.register('stranger', contestId),
+        participation.register(asLearner('stranger'), contestId),
       ).rejects.toThrow(refused);
       await expect(
-        participation.register('dropped', contestId),
+        participation.register(asLearner('dropped'), contestId),
       ).rejects.toThrow(refused);
     });
 
@@ -169,7 +173,7 @@ describe('contest registration', () => {
   describe('withdrawing', () => {
     it('lets a learner withdraw before submitting', async () => {
       const { contestId } = await contest();
-      await participation.register('hesitant', contestId);
+      await participation.register(asLearner('hesitant'), contestId);
 
       await participation.withdraw('hesitant', contestId);
 
@@ -180,8 +184,8 @@ describe('contest registration', () => {
 
     it('keeps a learner in the contest once they have submitted', async () => {
       const { contestId, contestExerciseId } = await contest();
-      await participation.register('committed', contestId);
-      await participation.submit('committed', contestId, {
+      await participation.register(asLearner('committed'), contestId);
+      await participation.submit(asLearner('committed'), contestId, {
         contestExerciseId,
         sourceSnapshot: source,
       });
@@ -196,6 +200,47 @@ describe('contest registration', () => {
     });
   });
 
+  describe('display profile', () => {
+    const profileOf = (learnerReference: string, contestId: string) =>
+      db.getRepository(ContestParticipantEntity).findOneOrFail({
+        where: { learnerReference, contestId },
+        select: { displayName: true, avatarSeed: true, avatarUrl: true },
+      });
+
+    it('keeps the name and avatar the platform knows the learner by', async () => {
+      const { contestId } = await contest();
+
+      await participation.register(
+        { ...asLearner('pictured', 'Ada'), avatarUrl: 'https://img/ada.png' },
+        contestId,
+      );
+
+      await expect(profileOf('pictured', contestId)).resolves.toEqual({
+        displayName: 'Ada',
+        avatarSeed: 'pictured',
+        avatarUrl: 'https://img/ada.png',
+      });
+    });
+
+    it('refreshes it when the learner registers again or submits', async () => {
+      const { contestId, contestExerciseId } = await contest();
+      await participation.register(asLearner('renamed', 'Old'), contestId);
+
+      await participation.register(asLearner('renamed', 'Newer'), contestId);
+      await expect(profileOf('renamed', contestId)).resolves.toMatchObject({
+        displayName: 'Newer',
+      });
+
+      await participation.submit(asLearner('renamed', 'Newest'), contestId, {
+        contestExerciseId,
+        sourceSnapshot: source,
+      });
+      await expect(profileOf('renamed', contestId)).resolves.toMatchObject({
+        displayName: 'Newest',
+      });
+    });
+  });
+
   describe('registration status', () => {
     it("shows learners their own registration and the server's time", async () => {
       const startAt = minutes(-30);
@@ -204,7 +249,7 @@ describe('contest registration', () => {
         duration_minutes: 45,
       });
       const before = Date.now();
-      await participation.register('timed', contestId);
+      await participation.register(asLearner('timed'), contestId);
 
       const registration = await participation.registration('timed', contestId);
 
@@ -235,7 +280,10 @@ describe('contest registration', () => {
   describe('disqualification', () => {
     it('stops a disqualified participant from submitting or registering again', async () => {
       const { contestId, contestExerciseId } = await contest();
-      const participant = await participation.register('cheater', contestId);
+      const participant = await participation.register(
+        asLearner('cheater'),
+        contestId,
+      );
 
       const disqualified = await contests.disqualify(
         contestId,
@@ -250,7 +298,7 @@ describe('contest registration', () => {
       });
       expect(disqualified.disqualifiedAt).toBeInstanceOf(Date);
       await expect(
-        participation.submit('cheater', contestId, {
+        participation.submit(asLearner('cheater'), contestId, {
           contestExerciseId,
           sourceSnapshot: source,
         }),
@@ -258,7 +306,7 @@ describe('contest registration', () => {
         new ForbiddenException('You are not registered for this contest'),
       );
       await expect(
-        participation.register('cheater', contestId),
+        participation.register(asLearner('cheater'), contestId),
       ).rejects.toThrow(
         new ForbiddenException('You were disqualified from this contest'),
       );
@@ -277,12 +325,15 @@ describe('contest registration', () => {
 
     it('reinstates a participant where they left off', async () => {
       const { contestId, contestExerciseId } = await contest();
-      const submitted = await participation.register('submitted', contestId);
-      await participation.submit('submitted', contestId, {
+      const submitted = await participation.register(
+        asLearner('submitted'),
+        contestId,
+      );
+      await participation.submit(asLearner('submitted'), contestId, {
         contestExerciseId,
         sourceSnapshot: source,
       });
-      const idle = await participation.register('idle', contestId);
+      const idle = await participation.register(asLearner('idle'), contestId);
 
       for (const { id } of [submitted, idle]) {
         await contests.disqualify(contestId, id, 'organiser', {
@@ -301,7 +352,7 @@ describe('contest registration', () => {
         contests.reinstate(contestId, idle.id, 'organiser'),
       ).resolves.toMatchObject({ status: ContestParticipantStatus.REGISTERED });
       await expect(
-        participation.submit('submitted', contestId, {
+        participation.submit(asLearner('submitted'), contestId, {
           contestExerciseId,
           sourceSnapshot: source,
         }),
@@ -321,8 +372,14 @@ describe('contest registration', () => {
 
     it('only disqualifies competitors and only reinstates the disqualified', async () => {
       const { contestId } = await contest();
-      const participant = await participation.register('leaver', contestId);
-      const competitor = await participation.register('competitor', contestId);
+      const participant = await participation.register(
+        asLearner('leaver'),
+        contestId,
+      );
+      const competitor = await participation.register(
+        asLearner('competitor'),
+        contestId,
+      );
       await participation.withdraw('leaver', contestId);
 
       await expect(
@@ -346,7 +403,10 @@ describe('contest registration', () => {
     it('leaves a finalized contest and other contests alone', async () => {
       const { contestId } = await contest();
       const other = await contest();
-      const participant = await participation.register('finished', contestId);
+      const participant = await participation.register(
+        asLearner('finished'),
+        contestId,
+      );
       await db.query(`UPDATE contests SET status = 'finalized' WHERE id = $1`, [
         contestId,
       ]);

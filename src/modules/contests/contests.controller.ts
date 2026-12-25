@@ -24,18 +24,23 @@ import {
 import { CancelContestDto } from './dto/cancel-contest.dto';
 import { CreateContestDto } from './dto/create-contest.dto';
 import { DisqualifyParticipantDto } from './dto/disqualify-participant.dto';
+import { GetLeaderboardDto } from './dto/get-leaderboard.dto';
 import {
   GetContestParticipantsDto,
   GetContestsDto,
 } from './dto/get-contests.dto';
 import type { AuthUser } from '@/types/auth';
 import { UpdateContestDto } from './dto/update-contest.dto';
+import { ContestLeaderboardService } from './contest-leaderboard.service';
 import { ContestsService } from './contests.service';
 
 @ApiTags('Contests')
 @Controller('contests')
 export class ContestsController {
-  constructor(private readonly contestsService: ContestsService) {}
+  constructor(
+    private readonly contestsService: ContestsService,
+    private readonly leaderboardService: ContestLeaderboardService,
+  ) {}
 
   @Permissions(Permission.ACADEMY)
   @Post()
@@ -172,10 +177,10 @@ export class ContestsController {
   @Get(':id/leaderboard')
   leaderboard(
     @Param('id', ParseUUIDPipe) id: string,
-    @Query() query: PaginationDto,
+    @Query() query: GetLeaderboardDto,
     @CurrentUser() user: AuthUser,
   ) {
-    return this.contestsService.leaderboard(id, query, user);
+    return this.leaderboardService.view(id, user, query);
   }
 
   @Permissions(Permission.ACADEMY)

@@ -20,7 +20,6 @@ import {
   ContestEventEntity,
   ContestExerciseEntity,
   ContestParticipantEntity,
-  ContestResultEntity,
   ContestSubmissionEntity,
 } from '@/database/models/contests.models';
 import { LearningPathEntity } from '@/database/models/learning-paths.models';
@@ -40,6 +39,7 @@ import {
   scheduleErrors,
 } from './contest-schedule';
 import {
+  announceLeaderboard,
   finalizeContestResults,
   lockContestScores,
   rankContest,
@@ -111,9 +111,6 @@ export class ContestsService {
 
     @InjectRepository(ContestParticipantEntity)
     private readonly participantRepo: Repository<ContestParticipantEntity>,
-
-    @InjectRepository(ContestResultEntity)
-    private readonly resultRepo: Repository<ContestResultEntity>,
 
     @InjectRepository(ContestEventEntity)
     private readonly eventRepo: Repository<ContestEventEntity>,
@@ -298,6 +295,9 @@ export class ContestsService {
         FINALIZE_ENDED,
         [COMPLETED_STATUSES],
       );
+      for (const { id, to } of moved) {
+        if (to === ContestStatus.ENDED) await announceLeaderboard(manager, id);
+      }
       for (const { id } of finalized) {
         await finalizeContestResults(manager, id);
       }
@@ -403,19 +403,6 @@ export class ContestsService {
     }
 
     return paginate(qb, query, 'registeredAt');
-  }
-
-  async leaderboard(contestId: string, query: PaginationDto, user: AuthUser) {
-    await this.findVisible(contestId, user);
-
-    const qb = this.resultRepo
-      .createQueryBuilder('result')
-      .innerJoinAndSelect('result.contestParticipant', 'participant')
-      .where('result.contestId = :contestId', { contestId })
-      .orderBy('result.rank', 'ASC', 'NULLS LAST')
-      .addOrderBy('result.totalScore', 'DESC');
-
-    return paginate(qb, query);
   }
 
   disqualify(
@@ -527,7 +514,7 @@ export class ContestsService {
       );
   }
 
-  private async findVisible(id: string, user: AuthUser) {
+  async findVisible(id: string, user: AuthUser) {
     const contest = await this.visibleContests(user)
       .andWhere('contest.id = :id', { id })
       .getOne();

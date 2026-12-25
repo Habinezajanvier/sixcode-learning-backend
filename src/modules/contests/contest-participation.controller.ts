@@ -14,6 +14,7 @@ import { ApiHeader, ApiTags } from '@nestjs/swagger';
 
 import { IdempotencyKey } from '@/common/decorators/idempotency-key.decorator';
 import { CurrentUser } from '@/common/decorators/user.decorator';
+import type { AuthUser } from '@/types/auth';
 import { ContestParticipationService } from './contest-participation.service';
 import { CreateContestSubmissionDto } from './dto/create-contest-submission.dto';
 import { GetContestSubmissionsDto } from './dto/get-contest-submissions.dto';
@@ -28,7 +29,7 @@ export class ContestParticipationController {
 
   @Post('registration')
   register(
-    @CurrentUser('id') learner: string,
+    @CurrentUser() learner: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: RegisterContestDto,
   ) {
@@ -60,7 +61,7 @@ export class ContestParticipationController {
       'Repeating a request with the same key returns the original submission',
   })
   submit(
-    @CurrentUser('id') learner: string,
+    @CurrentUser() learner: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: CreateContestSubmissionDto,
     @IdempotencyKey() idempotencyKey?: string,
