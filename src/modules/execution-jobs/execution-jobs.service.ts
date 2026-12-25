@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 
 import {
   AssessmentType,
@@ -19,6 +19,7 @@ import { logger } from '@/utils/logger';
 import { withFunctionHarness } from '../assessment/function-harness';
 import {
   type CompletedRun,
+  EXCHANGES,
   type ExecutionCleanupMessage,
   type ExecutionFailure,
   type ExecutionJobMessage,
@@ -42,6 +43,13 @@ import {
 const ACTIVE = [ExecutionJobStatus.QUEUED, ExecutionJobStatus.RUNNING];
 
 type CleanupMessage = ExecutionCleanupMessage & { messageId: string };
+
+interface Applied {
+  cleanup: CleanupMessage | null;
+  executedSubmissionId: string | null;
+}
+
+const NOTHING: Applied = { cleanup: null, executedSubmissionId: null };
 
 @Injectable()
 export class ExecutionJobsService {
@@ -98,10 +106,10 @@ export class ExecutionJobsService {
     }
   }
 
-  async handleResult(body: unknown) {
+  async handleResult(body: unknown): Promise<string | null> {
     const message = parseResultMessage(body);
 
-    const cleanup = await this.jobRepo.manager.transaction(async (manager) => {
+    const applied = await this.jobRepo.manager.transaction(async (manager) => {
       const job = await manager.findOne(ExecutionJobEntity, {
         where: { id: message.jobId },
         lock: { mode: 'pessimistic_write' },
@@ -117,13 +125,60 @@ export class ExecutionJobsService {
           attempt: message.attempt,
           type: message.type,
         });
-        return null;
+        return NOTHING;
       }
 
       return this.apply(manager, job, message);
     });
 
-    if (cleanup) await this.requestCleanup(cleanup);
+    if (applied.cleanup) await this.requestCleanup(applied.cleanup);
+
+    return applied.executedSubmissionId;
+  }
+
+  async retry(manager: EntityManager, submissionId: string) {
+    const job = await manager.findOneOrFail(ExecutionJobEntity, {
+      where: { submissionId },
+      order: { attempt: 'DESC' },
+    });
+    const { maxRetries } = await this.submissionSettings(manager, submissionId);
+    if (job.attempt > maxRetries) return false;
+
+    await this.scheduleRetry(manager, job);
+    return true;
+  }
+
+  async cancelActive(manager: EntityManager, submissionId: string) {
+    const { raw } = await manager
+      .createQueryBuilder()
+      .update(ExecutionJobEntity)
+      .set({
+        status: ExecutionJobStatus.CANCELLED,
+        completedAt: () => 'now()',
+        leaseExpiresAt: null,
+      })
+      .where({ submissionId, status: In(ACTIVE) })
+      .returning(['id'])
+      .execute();
+
+    return (raw as { id: string }[]).map(({ id }) => id);
+  }
+
+  async announceCancellations(jobIds: string[]) {
+    for (const jobId of jobIds) {
+      await this.bus
+        .broadcast(
+          EXCHANGES.CANCELLATIONS,
+          { version: MESSAGE_VERSION, jobId },
+          { messageId: `${jobId}:cancelled` },
+        )
+        .catch((error: unknown) =>
+          logger.warn('Could not announce a cancelled execution job', {
+            jobId,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        );
+    }
   }
 
   async sweep(now = new Date()) {
@@ -191,10 +246,10 @@ export class ExecutionJobsService {
     manager: EntityManager,
     job: ExecutionJobEntity,
     message: ExecutionResultMessage,
-  ): Promise<CleanupMessage | null> {
+  ): Promise<Applied> {
     switch (message.type) {
       case 'started': {
-        if (job.status !== ExecutionJobStatus.QUEUED) return null;
+        if (job.status !== ExecutionJobStatus.QUEUED) return NOTHING;
 
         const leaseMs = Math.min(message.leaseMs, this.settings.maxLeaseMs);
         await manager.update(ExecutionJobEntity, job.id, {
@@ -207,11 +262,19 @@ export class ExecutionJobsService {
           job.submissionId,
           SubmissionStatus.RUNNING,
         );
-        return null;
+        return NOTHING;
       }
 
       case 'completed':
-        return this.complete(manager, job, message.runs);
+        return {
+          cleanup: await this.complete(
+            manager,
+            job,
+            message.runs,
+            message.timeBudgetExhausted ?? false,
+          ),
+          executedSubmissionId: job.submissionId,
+        };
 
       case 'failed':
         await this.fail(
@@ -220,7 +283,7 @@ export class ExecutionJobsService {
           ExecutionJobStatus.FAILED,
           message.failure,
         );
-        return null;
+        return NOTHING;
     }
   }
 
@@ -228,6 +291,7 @@ export class ExecutionJobsService {
     manager: EntityManager,
     job: ExecutionJobEntity,
     runs: CompletedRun[],
+    timeBudgetExhausted: boolean,
   ): Promise<CleanupMessage | null> {
     if (runs.length) {
       await manager
@@ -260,6 +324,7 @@ export class ExecutionJobsService {
       status: ExecutionJobStatus.SUCCEEDED,
       completedAt: () => 'now()',
       leaseExpiresAt: null,
+      timeBudgetExhausted,
     });
     await transitionSubmission(
       manager,
@@ -310,23 +375,7 @@ export class ExecutionJobsService {
     );
 
     if (failure.retryable && job.attempt <= maxRetries) {
-      const attempt = job.attempt + 1;
-      const delayMs = retryDelayMs(job.attempt, this.settings.retryBaseDelayMs);
-
-      await manager.save(
-        manager.create(ExecutionJobEntity, {
-          submissionId: job.submissionId,
-          executionProfileId: job.executionProfileId,
-          attempt,
-          idempotencyKey: `${job.submissionId}:${attempt}`,
-          availableAt: new Date(Date.now() + delayMs),
-        }),
-      );
-      await transitionSubmission(
-        manager,
-        job.submissionId,
-        SubmissionStatus.QUEUED,
-      );
+      await this.scheduleRetry(manager, job);
       return;
     }
 
@@ -335,6 +384,26 @@ export class ExecutionJobsService {
       job.submissionId,
       SubmissionStatus.FAILED,
       { failureReason: submissionFailureReason(failure.reason) },
+    );
+  }
+
+  private async scheduleRetry(manager: EntityManager, job: ExecutionJobEntity) {
+    const attempt = job.attempt + 1;
+    const delayMs = retryDelayMs(job.attempt, this.settings.retryBaseDelayMs);
+
+    await manager.save(
+      manager.create(ExecutionJobEntity, {
+        submissionId: job.submissionId,
+        executionProfileId: job.executionProfileId,
+        attempt,
+        idempotencyKey: `${job.submissionId}:${attempt}`,
+        availableAt: new Date(Date.now() + delayMs),
+      }),
+    );
+    await transitionSubmission(
+      manager,
+      job.submissionId,
+      SubmissionStatus.QUEUED,
     );
   }
 
@@ -392,6 +461,9 @@ export class ExecutionJobsService {
       ...program,
       runs: planRuns(version?.snapshot ?? null),
       stopOnFailure: submission.assessmentSettings?.stopOnFirstFailure ?? false,
+      ...(submission.assessmentSettings && {
+        timeBudgetMs: submission.assessmentSettings.timeout,
+      }),
     };
   }
 

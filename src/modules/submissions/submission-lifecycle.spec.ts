@@ -47,6 +47,10 @@ describe('submission lifecycle', () => {
     expect(canTransition(FAILED, QUEUED)).toBe(true);
   });
 
+  it('lets an assessment hit by a platform error run again', () => {
+    expect(canTransition(ASSESSING, QUEUED)).toBe(true);
+  });
+
   it('never re-grades a graded submission', () => {
     expect(SUBMISSION_TRANSITIONS[ACCEPTED]).toEqual([]);
     expect(SUBMISSION_TRANSITIONS[REJECTED]).toEqual([]);
@@ -69,7 +73,12 @@ describe('submission lifecycle', () => {
   });
 
   it('lists the statuses that may lead to a status', () => {
-    expect(statusesLeadingTo(QUEUED)).toEqual([PENDING, RUNNING, FAILED]);
+    expect(statusesLeadingTo(QUEUED)).toEqual([
+      PENDING,
+      RUNNING,
+      ASSESSING,
+      FAILED,
+    ]);
     expect(statusesLeadingTo(PENDING)).toEqual([]);
   });
 });

@@ -8,7 +8,6 @@ import {
   loadExecutionJobSettings,
 } from './execution-jobs.config';
 import { ExecutionJobsService } from './execution-jobs.service';
-import { ExecutionResultsConsumer } from './execution-results.consumer';
 
 @Module({
   imports: [TypeOrmModule.forFeature([ExecutionJobEntity])],
@@ -19,7 +18,6 @@ import { ExecutionResultsConsumer } from './execution-results.consumer';
       useFactory: loadExecutionJobSettings,
     },
     ExecutionJobsService,
-    ExecutionResultsConsumer,
   ],
   exports: [ExecutionJobsService],
 })

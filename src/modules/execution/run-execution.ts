@@ -11,9 +11,16 @@ import { finalizeResult } from './execution-result';
 
 export interface RunOptions {
   deadlineMs: number;
+  signal?: AbortSignal;
   pollIntervalMs?: number;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+}
+
+export class ExecutionCancelledError extends Error {
+  constructor(readonly reference: string | null = null) {
+    super('The execution was cancelled');
+  }
 }
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -46,6 +53,12 @@ export async function runExecution(
       }
 
       return { handle, result: finalizeResult(raw, request.settings) };
+    }
+
+    if (options.signal?.aborted) {
+      await adapter.cancel?.(handle).catch(() => undefined);
+
+      throw new ExecutionCancelledError(handle.reference);
     }
 
     if (now() >= giveUpAt) {

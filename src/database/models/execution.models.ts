@@ -226,6 +226,9 @@ export class ExecutionJobEntity extends BaseModel {
   @Column({ name: 'started_at', type: 'timestamptz', nullable: true })
   startedAt: Date | null;
 
+  @Column({ name: 'time_budget_exhausted', default: false })
+  timeBudgetExhausted: boolean;
+
   @Column({ name: 'completed_at', type: 'timestamptz', nullable: true })
   completedAt: Date | null;
 

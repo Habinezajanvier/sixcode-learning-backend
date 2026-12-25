@@ -13,6 +13,7 @@ import {
   InvalidMessageError,
   jobBudgetMs,
   MESSAGE_VERSION,
+  parseCancellationMessage,
   parseCleanupMessage,
   parseJobMessage,
   QUEUES,
@@ -26,6 +27,7 @@ import {
 import type { ExecutionProviderRegistry } from '../modules/execution/execution-provider.registry';
 import { buildExecutionRequest } from '../modules/execution/execution-request';
 import {
+  ExecutionCancelledError,
   runExecution,
   type RunOptions,
 } from '../modules/execution/run-execution';
@@ -39,11 +41,19 @@ const FAILED_RUNS = new Set([
   ExecutionRunStatus.OUTPUT_LIMIT_EXCEEDED,
 ]);
 
-type Outcome =
-  | { type: 'completed'; runs: CompletedRun[] }
+const REMEMBER_CANCELLED_MS = 24 * 60 * 60 * 1000;
+const MAX_REMEMBERED_CANCELLATIONS = 10_000;
+
+type Report =
+  | { type: 'completed'; runs: CompletedRun[]; timeBudgetExhausted?: boolean }
   | { type: 'failed'; failure: ExecutionFailure };
 
+type Outcome = Report | { type: 'cancelled' };
+
 export class ExecutionWorker {
+  private readonly cancelled = new Map<string, number>();
+  private readonly active = new Map<string, AbortController>();
+
   constructor(
     private readonly registry: ExecutionProviderRegistry,
     private readonly bus: MessageBus,
@@ -56,6 +66,11 @@ export class ExecutionWorker {
     const job = await this.parse(body);
     if (!job) return;
 
+    if (this.isCancelled(job.jobId)) {
+      this.metrics.jobCancelled();
+      return;
+    }
+
     this.metrics.jobStarted();
     try {
       await this.run(job);
@@ -64,17 +79,62 @@ export class ExecutionWorker {
     }
   }
 
+  handleCancellation(body: unknown) {
+    const { jobId } = parseCancellationMessage(body);
+    const now = Date.now();
+
+    for (const [remembered, forgetAt] of this.cancelled) {
+      if (
+        forgetAt > now &&
+        this.cancelled.size < MAX_REMEMBERED_CANCELLATIONS
+      ) {
+        break;
+      }
+      this.cancelled.delete(remembered);
+    }
+    this.cancelled.set(jobId, now + REMEMBER_CANCELLED_MS);
+    this.active.get(jobId)?.abort();
+
+    return Promise.resolve();
+  }
+
+  private isCancelled(jobId: string) {
+    return (this.cancelled.get(jobId) ?? 0) > Date.now();
+  }
+
   private async run(job: ExecutionJobMessage) {
     const startedAt = Date.now();
+    const controller = new AbortController();
+    this.active.set(job.jobId, controller);
 
-    await this.report(job, {
-      type: 'started',
-      startedAt: new Date(startedAt).toISOString(),
-      leaseMs: jobBudgetMs(job.settings, job.runs.length),
-    });
+    try {
+      await this.report(job, {
+        type: 'started',
+        startedAt: new Date(startedAt).toISOString(),
+        leaseMs: jobBudgetMs(job.settings, job.runs.length),
+      });
 
-    const outcome = await this.execute(job);
+      await this.finish(
+        job,
+        await this.execute(job, controller.signal),
+        startedAt,
+      );
+    } finally {
+      this.active.delete(job.jobId);
+    }
+  }
+
+  private async finish(
+    job: ExecutionJobMessage,
+    outcome: Outcome,
+    startedAt: number,
+  ) {
     const durationMs = Date.now() - startedAt;
+
+    if (outcome.type === 'cancelled') {
+      this.metrics.jobCancelled(durationMs);
+      return;
+    }
 
     await this.report(job, {
       ...outcome,
@@ -98,14 +158,26 @@ export class ExecutionWorker {
     await this.discard(adapter, references);
   }
 
-  private async execute(job: ExecutionJobMessage): Promise<Outcome> {
+  private async execute(
+    job: ExecutionJobMessage,
+    signal: AbortSignal,
+  ): Promise<Outcome> {
     const runs: CompletedRun[] = [];
     let adapter: ExecutionProviderAdapter | null = null;
+    let spentMs = 0;
+    const stopIfCancelled = () => {
+      if (signal.aborted) throw new ExecutionCancelledError();
+    };
 
     try {
       adapter = this.registry.get(job.settings.provider);
 
       for (const run of job.runs) {
+        stopIfCancelled();
+        if (job.timeBudgetMs && spentMs >= job.timeBudgetMs) {
+          return { type: 'completed', runs, timeBudgetExhausted: true };
+        }
+
         const settings = {
           ...job.settings,
           timeLimit: run.timeLimit ?? job.settings.timeLimit,
@@ -119,6 +191,7 @@ export class ExecutionWorker {
         );
         const { result } = await runExecution(adapter, request, {
           deadlineMs: runBudgetMs(settings),
+          signal,
           ...this.runOptions,
         });
 
@@ -128,6 +201,7 @@ export class ExecutionWorker {
           result,
         });
         this.metrics.runFinished(result.status);
+        spentMs += result.timeMs ?? 0;
 
         if (
           result.status === ExecutionRunStatus.COMPILATION_ERROR ||
@@ -137,16 +211,21 @@ export class ExecutionWorker {
         }
       }
 
+      stopIfCancelled();
       return { type: 'completed', runs };
     } catch (error) {
+      const cancelled = error instanceof ExecutionCancelledError;
+
       if (adapter?.discard) {
-        await this.discard(
-          adapter,
-          runs.flatMap((run) => run.result.providerReference ?? []),
-        );
+        await this.discard(adapter, [
+          ...runs.flatMap((run) => run.result.providerReference ?? []),
+          ...(cancelled && error.reference ? [error.reference] : []),
+        ]);
       }
 
-      return { type: 'failed', failure: describeFailure(error) };
+      return cancelled
+        ? { type: 'cancelled' }
+        : { type: 'failed', failure: describeFailure(error) };
     }
   }
 
@@ -205,7 +284,7 @@ export class ExecutionWorker {
     job: Pick<ExecutionJobMessage, 'jobId' | 'attempt' | 'correlationId'>,
     event:
       | { type: 'started'; startedAt: string; leaseMs: number }
-      | (Outcome & { finishedAt: string }),
+      | (Report & { finishedAt: string }),
   ) {
     const message = {
       version: MESSAGE_VERSION,

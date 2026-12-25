@@ -11,7 +11,7 @@ import {
   ExecutionRunEntity,
 } from '@/database/models/execution.models';
 import { SubmissionEntity } from '@/database/models/submissions.models';
-import { QUEUES } from '@/modules/execution/execution-messages';
+import { EXCHANGES, QUEUES } from '@/modules/execution/execution-messages';
 import { ExecutionProviderRegistry } from '@/modules/execution/execution-provider.registry';
 import { Judge0Adapter } from '@/modules/execution/judge0/judge0.adapter';
 import { Judge0Client } from '@/modules/execution/judge0/judge0.client';
@@ -20,7 +20,10 @@ import { RabbitMqService } from '@/modules/messaging/rabbitmq.service';
 import { ExecutionWorker } from '@/worker/execution-worker';
 import { insert as insertRow, latestDataSource } from '../support/database';
 import { seedModule } from '../support/seed';
-import { executionJobsService, submissionsService } from '../support/services';
+import {
+  submissionLifecycleService,
+  submissionsService,
+} from '../support/services';
 
 const rabbitUser = process.env.RABBITMQ_USER ?? 'sixcode';
 const rabbitPass = process.env.RABBITMQ_PASS ?? 'sixcode';
@@ -78,6 +81,7 @@ describe('execution pipeline (live RabbitMQ and Judge0)', () => {
   let db: DataSource;
   let bus: RabbitMqService;
   let exerciseId: string;
+  let worker: ExecutionWorker | undefined;
 
   beforeAll(async () => {
     await management(`vhosts/${vhost}`, {});
@@ -129,11 +133,13 @@ describe('execution pipeline (live RabbitMQ and Judge0)', () => {
     });
     await bus.waitForConnect();
 
-    const jobs = executionJobsService(db, bus);
-    await bus.consume(QUEUES.RESULTS, (body) => jobs.handleResult(body));
+    const lifecycle = submissionLifecycleService(db, bus);
+    await bus.consume(QUEUES.RESULTS, (body) =>
+      lifecycle.handleExecutionResult(body),
+    );
     if (externalWorker) return;
 
-    const worker = new ExecutionWorker(
+    worker = new ExecutionWorker(
       new ExecutionProviderRegistry([
         new Judge0Adapter(new Judge0Client(judge0), judge0.languageCacheMs),
       ]),
@@ -142,8 +148,12 @@ describe('execution pipeline (live RabbitMQ and Judge0)', () => {
       { pollIntervalMs: 1000 },
     );
 
-    await bus.consume(QUEUES.JOBS, (body) => worker.handleJob(body));
-    await bus.consume(QUEUES.CLEANUP, (body) => worker.handleCleanup(body));
+    const local = worker;
+    await bus.subscribe(EXCHANGES.CANCELLATIONS, (body) =>
+      local.handleCancellation(body),
+    );
+    await bus.consume(QUEUES.JOBS, (body) => local.handleJob(body));
+    await bus.consume(QUEUES.CLEANUP, (body) => local.handleCleanup(body));
   });
 
   afterAll(async () => {
@@ -151,7 +161,7 @@ describe('execution pipeline (live RabbitMQ and Judge0)', () => {
     await db?.destroy();
   });
 
-  it('executes a submission, stores its runs and deletes them from Judge0', async () => {
+  it('executes, assesses and grades a submission, then deletes its runs from Judge0', async () => {
     const created = await submissionsService(db, bus).create('learner', {
       exerciseId,
       sourceSnapshot: [{ path: 'main.py', content: 'print(input()[::-1])' }],
@@ -161,13 +171,23 @@ describe('execution pipeline (live RabbitMQ and Judge0)', () => {
       const current = await db
         .getRepository(SubmissionEntity)
         .findOneByOrFail({ id: created.id });
-      return current.status === SubmissionStatus.QUEUED ||
-        current.status === SubmissionStatus.RUNNING
+      return [
+        SubmissionStatus.QUEUED,
+        SubmissionStatus.RUNNING,
+        SubmissionStatus.EXECUTED,
+        SubmissionStatus.ASSESSING,
+      ].includes(current.status)
         ? undefined
         : current;
     });
 
-    expect(submission.status).toBe(SubmissionStatus.EXECUTED);
+    expect(submission).toMatchObject({
+      status: SubmissionStatus.ACCEPTED,
+      score: 100,
+      maxScore: 100,
+      passed: true,
+    });
+    expect(submission.currentAssessmentResultId).not.toBeNull();
     const job = await db
       .getRepository(ExecutionJobEntity)
       .findOneByOrFail({ submissionId: created.id });
@@ -189,5 +209,44 @@ describe('execution pipeline (live RabbitMQ and Judge0)', () => {
         (await judge0Status(run.providerReference!)) === 404 ? true : undefined,
       );
     }
+  });
+
+  it('stops a running submission on the worker when the learner cancels it', async () => {
+    if (!worker) return;
+    const submissions = submissionsService(db, bus);
+    const created = await submissions.create('canceller', {
+      exerciseId,
+      sourceSnapshot: [
+        {
+          path: 'main.py',
+          content: 'import time\ntime.sleep(3)\nprint(input()[::-1])',
+        },
+      ],
+    });
+    await until(async () => {
+      const current = await db
+        .getRepository(SubmissionEntity)
+        .findOneByOrFail({ id: created.id });
+      return current.status === SubmissionStatus.RUNNING ? true : undefined;
+    });
+
+    await submissions.cancel('canceller', created.id);
+
+    const cancelled = () =>
+      worker!.metrics.value('execution_worker_jobs_total', {
+        outcome: 'cancelled',
+        reason: 'none',
+      });
+    await until(() => Promise.resolve(cancelled() === 1 ? true : undefined));
+    const job = await db
+      .getRepository(ExecutionJobEntity)
+      .findOneByOrFail({ submissionId: created.id });
+    expect(job.status).toBe(ExecutionJobStatus.CANCELLED);
+    await expect(
+      db.getRepository(ExecutionRunEntity).countBy({ executionJobId: job.id }),
+    ).resolves.toBe(0);
+    await expect(
+      db.getRepository(SubmissionEntity).findOneByOrFail({ id: created.id }),
+    ).resolves.toMatchObject({ status: SubmissionStatus.CANCELLED });
   });
 });

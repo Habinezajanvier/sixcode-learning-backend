@@ -212,3 +212,51 @@ describe('RabbitMQ draining', () => {
     await expect(service.stopConsuming(200)).resolves.toBe(false);
   });
 });
+
+describe('RabbitMQ broadcasts', () => {
+  const exchange = `test.${randomUUID()}`;
+  const settings = {
+    url,
+    prefetch: 1,
+    deliveryLimit: 2,
+    publishTimeoutMs: 5000,
+    heartbeatSeconds: 30,
+  };
+  const services: RabbitMqService[] = [];
+  let connection: ChannelModel;
+  let inspector: Channel;
+
+  beforeAll(async () => {
+    for (let index = 0; index < 3; index++) {
+      const service = new RabbitMqService(settings, [], [exchange]);
+      await service.waitForConnect();
+      services.push(service);
+    }
+    connection = await amqplib.connect(url);
+    inspector = await connection.createChannel();
+  });
+
+  afterAll(async () => {
+    for (const service of services) await service.close();
+    await inspector?.deleteExchange(exchange);
+    await connection?.close();
+  });
+
+  it('delivers a broadcast to every subscriber', async () => {
+    const [publisher, ...subscribers] = services;
+    const seen = subscribers.map(() => [] as unknown[]);
+
+    for (const [index, subscriber] of subscribers.entries()) {
+      await subscriber.subscribe(exchange, (body) => {
+        seen[index].push(body);
+        return Promise.resolve();
+      });
+    }
+    await publisher.broadcast(exchange, { jobId: 'j-1' }, { messageId: 'b-1' });
+
+    await until(() =>
+      seen.every((bodies) => bodies.length) ? true : undefined,
+    );
+    expect(seen).toEqual([[{ jobId: 'j-1' }], [{ jobId: 'j-1' }]]);
+  });
+});

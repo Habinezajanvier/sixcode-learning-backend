@@ -2,6 +2,8 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   ParseUUIDPipe,
   Post,
@@ -41,6 +43,15 @@ export class SubmissionsController {
     @Query() query: GetSubmissionsDto,
   ) {
     return this.submissionsService.findAll(learner, query);
+  }
+
+  @Post(':id/cancel')
+  @HttpCode(HttpStatus.OK)
+  cancel(
+    @CurrentUser('id') learner: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.submissionsService.cancel(learner, id);
   }
 
   @Get(':id')

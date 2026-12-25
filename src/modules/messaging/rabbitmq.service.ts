@@ -1,4 +1,5 @@
 import { Inject, Injectable, OnApplicationShutdown } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import amqp, {
   type AmqpConnectionManager,
   type ChannelWrapper,
@@ -6,7 +7,11 @@ import amqp, {
 import type { ConfirmChannel, ConsumeMessage } from 'amqplib';
 
 import { logger } from '@/utils/logger';
-import { InvalidMessageError, QUEUES } from '../execution/execution-messages';
+import {
+  EXCHANGES,
+  InvalidMessageError,
+  QUEUES,
+} from '../execution/execution-messages';
 import type { MessageBus, MessageHandler, PublishOptions } from './message-bus';
 import { RABBITMQ_SETTINGS, type RabbitMqSettings } from './rabbitmq.config';
 
@@ -34,6 +39,7 @@ export class RabbitMqService implements MessageBus, OnApplicationShutdown {
   constructor(
     @Inject(RABBITMQ_SETTINGS) private readonly settings: RabbitMqSettings,
     private readonly queues: string[] = Object.values(QUEUES),
+    private readonly exchanges: string[] = Object.values(EXCHANGES),
   ) {
     this.connection = amqp.connect([settings.url], {
       heartbeatIntervalInSeconds: settings.heartbeatSeconds,
@@ -64,6 +70,24 @@ export class RabbitMqService implements MessageBus, OnApplicationShutdown {
       (message) => void this.deliver(message, handler),
       { prefetch: prefetch ?? this.settings.prefetch },
     );
+  }
+
+  async broadcast(exchange: string, message: object, options: PublishOptions) {
+    await this.channel.publish(exchange, '', message, {
+      contentType: 'application/json',
+      messageId: options.messageId,
+      correlationId: options.correlationId,
+    });
+  }
+
+  async subscribe(exchange: string, handler: MessageHandler) {
+    const queue = `${exchange}.${randomUUID()}`;
+
+    await this.channel.addSetup(async (channel: ConfirmChannel) => {
+      await channel.assertQueue(queue, { exclusive: true, autoDelete: true });
+      await channel.bindQueue(queue, exchange, '');
+    });
+    await this.consume(queue, handler);
   }
 
   waitForConnect() {
@@ -146,6 +170,10 @@ export class RabbitMqService implements MessageBus, OnApplicationShutdown {
   }
 
   private async declareQueues(channel: ConfirmChannel) {
+    for (const exchange of this.exchanges) {
+      await channel.assertExchange(exchange, 'fanout', { durable: true });
+    }
+
     for (const queue of this.queues) {
       await channel.assertQueue(deadLetterQueue(queue), {
         durable: true,

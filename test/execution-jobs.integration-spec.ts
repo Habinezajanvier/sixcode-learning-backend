@@ -326,7 +326,7 @@ describe('execution jobs', () => {
       const { submissionId, job } = await submit();
       bus.failPublishing = true;
 
-      await expect(completed(job)).resolves.toBeUndefined();
+      await expect(completed(job)).resolves.toBe(submissionId);
       expect((await submission(submissionId)).status).toBe('executed');
     });
 

@@ -241,6 +241,18 @@ describe('assessmentFeedback', () => {
     });
   });
 
+  it('explains that the program ran out of time', () => {
+    expect(
+      feedback(FeedbackVisibility.SCORE_ONLY, {
+        failureReason: AssessmentFailureReason.ASSESSMENT_TIMEOUT,
+      }),
+    ).toMatchObject({
+      score: 5,
+      failureReason: AssessmentFailureReason.ASSESSMENT_TIMEOUT,
+      message: 'Your program ran out of time before every test could run',
+    });
+  });
+
   it('hides a provisional score until the review is done', () => {
     const summary = feedback(FeedbackVisibility.SUMMARY, {
       status: AssessmentStatus.AWAITING_REVIEW,

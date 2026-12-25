@@ -39,6 +39,7 @@ import { ContestParticipationService } from '@/modules/contests/contest-particip
 import { ContestsService } from '@/modules/contests/contests.service';
 import { ExercisesService } from '@/modules/exercises/exercises.service';
 import { ReviewsService } from '@/modules/grading/reviews.service';
+import { SubmissionLifecycleService } from '@/modules/submission-lifecycle/submission-lifecycle.service';
 import { ProgressService } from '@/modules/progress/progress.service';
 import { SubmissionsService } from '@/modules/submissions/submissions.service';
 
@@ -119,9 +120,22 @@ export function contestParticipationService(db: DataSource) {
   );
 }
 
+export function submissionLifecycleService(
+  db: DataSource,
+  bus: MessageBus = new InMemoryMessageBus(),
+) {
+  return new SubmissionLifecycleService(
+    db.getRepository(SubmissionEntity),
+    executionJobsService(db, bus),
+    new AssessmentService(),
+    progressService(db),
+  );
+}
+
 export function reviewsService(db: DataSource) {
   return new ReviewsService(
     db.getRepository(ManualReviewEntity),
     new AssessmentService(),
+    submissionLifecycleService(db),
   );
 }

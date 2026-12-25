@@ -11,6 +11,7 @@ import {
 } from '../../test/support/execution';
 import { InMemoryMessageBus } from '../../test/support/message-bus';
 import {
+  InvalidMessageError,
   MESSAGE_VERSION,
   QUEUES,
   type ExecutionJobMessage,
@@ -142,6 +143,32 @@ describe('ExecutionWorker', () => {
     },
   );
 
+  it('stops starting runs once the time budget is spent', async () => {
+    const { worker, provider, results } = setup(
+      new FakeExecutionProvider({ result: providerResult({ timeMs: 600 }) }),
+    );
+
+    await worker.handleJob({ ...job, timeBudgetMs: 500 });
+
+    expect(provider.submitted).toHaveLength(1);
+    expect(results()[1]).toMatchObject({
+      type: 'completed',
+      runs: [{ position: 0 }],
+      timeBudgetExhausted: true,
+    });
+  });
+
+  it('runs every test within the time budget', async () => {
+    const { worker, provider, results } = setup(
+      new FakeExecutionProvider({ result: providerResult({ timeMs: 200 }) }),
+    );
+
+    await worker.handleJob({ ...job, timeBudgetMs: 500 });
+
+    expect(provider.submitted).toHaveLength(2);
+    expect(results()[1]).not.toHaveProperty('timeBudgetExhausted');
+  });
+
   it('reports a retryable provider failure and discards the runs it made', async () => {
     const { worker, provider, results } = setup(
       new FakeExecutionProvider({
@@ -231,6 +258,73 @@ describe('ExecutionWorker', () => {
     await expect(worker.handleJob(job)).rejects.toThrow(
       'RabbitMQ is unavailable',
     );
+  });
+
+  describe('cancellation', () => {
+    const cancellation = { version: MESSAGE_VERSION, jobId: job.jobId };
+    const cancelledJobs = (worker: ExecutionWorker) =>
+      worker.metrics.value('execution_worker_jobs_total', {
+        outcome: 'cancelled',
+        reason: 'none',
+      });
+
+    it('stops a running job, cancels its provider run and discards its runs', async () => {
+      const provider = new FakeExecutionProvider({ pollsUntilFinished: 2 });
+      const bus = new InMemoryMessageBus();
+      let sleeps = 0;
+      const worker: ExecutionWorker = new ExecutionWorker(
+        new ExecutionProviderRegistry([provider]),
+        bus,
+        'worker-1',
+        {
+          sleep: async () => {
+            if (++sleeps === 3) await worker.handleCancellation(cancellation);
+          },
+        },
+      );
+
+      await worker.handleJob(job);
+
+      expect(provider.submitted).toHaveLength(2);
+      expect(provider.cancelled).toEqual(['run-2']);
+      expect(provider.discarded).toEqual(['run-1', 'run-2']);
+      expect(bus.on(QUEUES.RESULTS)).toEqual([
+        expect.objectContaining({ type: 'started' }),
+      ]);
+      expect(cancelledJobs(worker)).toBe(1);
+      expect(worker.metrics.jobsInProgress).toBe(0);
+    });
+
+    it('skips a job cancelled before it arrived', async () => {
+      const { worker, provider, results } = setup();
+
+      await worker.handleCancellation(cancellation);
+      await worker.handleJob(job);
+
+      expect(provider.submitted).toEqual([]);
+      expect(results()).toEqual([]);
+      expect(cancelledJobs(worker)).toBe(1);
+    });
+
+    it('runs other jobs', async () => {
+      const { worker, results } = setup();
+
+      await worker.handleCancellation({
+        ...cancellation,
+        jobId: '44444444-4444-4444-8444-444444444444',
+      });
+      await worker.handleJob(job);
+
+      expect(results()[1]).toMatchObject({ type: 'completed' });
+    });
+
+    it('rejects a malformed cancellation', () => {
+      const { worker } = setup();
+
+      expect(() => worker.handleCancellation({ jobId: 'x' })).toThrow(
+        InvalidMessageError,
+      );
+    });
   });
 
   describe('cleanup', () => {

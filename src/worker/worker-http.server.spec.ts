@@ -1,6 +1,6 @@
 import { FakeExecutionProvider } from '../../test/support/execution';
 import { InMemoryMessageBus } from '../../test/support/message-bus';
-import { QUEUES } from '../modules/execution/execution-messages';
+import { EXCHANGES, QUEUES } from '../modules/execution/execution-messages';
 import { ExecutionProviderRegistry } from '../modules/execution/execution-provider.registry';
 import { ExecutionWorkerRunner } from './execution-worker.runner';
 import { WorkerHttpServer } from './worker-http.server';
@@ -30,8 +30,12 @@ describe('execution worker runner and health endpoint', () => {
     await server.onApplicationShutdown();
   });
 
-  it('consumes jobs and cleanup requests', () => {
-    expect([...bus.handlers.keys()]).toEqual([QUEUES.JOBS, QUEUES.CLEANUP]);
+  it('listens for cancellations and consumes jobs and cleanup requests', () => {
+    expect([...bus.handlers.keys()]).toEqual([
+      EXCHANGES.CANCELLATIONS,
+      QUEUES.JOBS,
+      QUEUES.CLEANUP,
+    ]);
   });
 
   it('reports healthy while connected', async () => {

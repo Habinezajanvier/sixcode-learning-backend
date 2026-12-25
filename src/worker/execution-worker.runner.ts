@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 
 import { logger } from '@/utils/logger';
-import { QUEUES } from '../modules/execution/execution-messages';
+import { EXCHANGES, QUEUES } from '../modules/execution/execution-messages';
 import { ExecutionProviderRegistry } from '../modules/execution/execution-provider.registry';
 import { MESSAGE_BUS, type MessageBus } from '../modules/messaging/message-bus';
 import { ExecutionWorker } from './execution-worker';
@@ -40,6 +40,9 @@ export class ExecutionWorkerRunner
   }
 
   async onApplicationBootstrap() {
+    await this.bus.subscribe(EXCHANGES.CANCELLATIONS, (body) =>
+      this.worker.handleCancellation(body),
+    );
     await this.bus.consume(
       QUEUES.JOBS,
       (body) => this.worker.handleJob(body),

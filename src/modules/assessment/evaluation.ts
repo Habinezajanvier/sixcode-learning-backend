@@ -24,6 +24,7 @@ export interface EvaluationInput {
   settings: AssessmentSettings;
   testCases: TestCaseSnapshot[];
   runs: EvaluatedRun[];
+  timeBudgetExhausted?: boolean;
 }
 
 export interface TestOutcome {
@@ -81,10 +82,13 @@ const MESSAGES: Record<TestFailureReason, string> = {
     'The test could not be run because of a platform problem',
 };
 
+const OUT_OF_TIME = 'Not run because the assessment ran out of time';
+
 export function evaluateAssessment({
   settings,
   testCases,
   runs,
+  timeBudgetExhausted = false,
 }: EvaluationInput): AssessmentEvaluation {
   const ordered = [...testCases].sort((a, b) => a.position - b.position);
   const automated = isAutomatedAssessment(settings.assessmentType);
@@ -114,7 +118,12 @@ export function evaluateAssessment({
           ? skipped('Skipped after an earlier test failed')
           : !compiled
             ? failed(TestFailureReason.COMPILATION_ERROR)
-            : judge(testCase, run, settings)),
+            : !run && timeBudgetExhausted
+              ? {
+                  ...failed(TestFailureReason.TIME_LIMIT_EXCEEDED),
+                  message: OUT_OF_TIME,
+                }
+              : judge(testCase, run, settings)),
     };
 
     outcomes.push(outcome);
@@ -136,7 +145,9 @@ export function evaluateAssessment({
       ? AssessmentFailureReason.INFRASTRUCTURE_ERROR
       : automated && !compiled
         ? AssessmentFailureReason.COMPILATION_ERROR
-        : null,
+        : outcomes.some((outcome) => outcome.message === OUT_OF_TIME)
+          ? AssessmentFailureReason.ASSESSMENT_TIMEOUT
+          : null,
     requiresManualReview: !automated || settings.requiresManualReview,
     outcomes,
     totalTests: outcomes.length,
