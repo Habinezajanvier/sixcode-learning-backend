@@ -32,7 +32,7 @@ import { findOneOrFail } from '@/helpers/repository.helper';
 import { SubmissionHistoryService } from '../submissions/submission-history.service';
 import { SubmissionsService } from '../submissions/submissions.service';
 import { inviteCodeMatches } from './contest-invites';
-import { NOT_COUNTED } from './contest-entries';
+import { NOT_COUNTED } from './contest-scoring';
 import {
   clockStart,
   participantDeadline,

@@ -196,6 +196,11 @@ The schema follows the initial ERD, with these changes:
   - one still running, being assessed or awaiting review is `pending`, and counts toward the limit;
   - a late submission stays `unscored`.
   - `GET /contests/:id/submissions` lists the learner's own entries (optionally for one `contestExerciseId`) with the exercise, the contest score and the submission's status and score; `GET /contests/:id/submissions/:contestSubmissionId` adds the source and the assessment feedback, with the same visibility rules as practice.
+- **Contest scoring.** Each time an entry is scored, the participant's standing is recomputed in the same transaction, serialised per contest by an advisory lock, so concurrent or repeated results always give the same totals:
+  - `contest_exercise_scores` keeps each participant's best score per exercise (on equal scores, the earlier submission), when it was submitted (`achieved_at`) and the attempts that count (scored or pending);
+  - `contest_results.total_score` is the sum of each best score times the exercise's `scoring_weight`, rounded to 2 decimals; `last_improved_at` is when the latest of those best scores was submitted; `exercises_completed` counts exercises scored at their maximum;
+  - ranks order by total score, then by the earlier `last_improved_at` (participants with nothing above zero come last). Exact ties share a rank and the next rank is skipped (1, 1, 3). Disqualified participants are unranked and do not hold a place; reinstating them ranks them again;
+  - at finalization the ranks are settled, `contest_results.finalized_at` is set and each participant's `final_score` and `final_rank` are copied from their result.
 - **Contest lifecycle.** `draft → published → scheduled → active → ended → finalized`, plus `cancelled`. The status is never set directly:
   - A contest is created as a draft. Only drafts can be edited, including their exercises; once published, a contest is locked apart from cancelling, unpublishing and rotating its invite code.
   - `POST /contests/:id/publish` checks that the contest has not ended and that it has at least one exercise, each published, with an assessment profile and a language. The contest becomes `published` (announced, registration follows its window), `scheduled` (registration closed before the start), or `active` if it has already started.

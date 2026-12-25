@@ -39,6 +39,11 @@ import {
   scheduledStatus,
   scheduleErrors,
 } from './contest-schedule';
+import {
+  finalizeContestResults,
+  lockContestScores,
+  rankContest,
+} from './contest-scoring';
 import { CancelContestDto } from './dto/cancel-contest.dto';
 import {
   CreateContestExerciseDto,
@@ -293,6 +298,9 @@ export class ContestsService {
         FINALIZE_ENDED,
         [COMPLETED_STATUSES],
       );
+      for (const { id } of finalized) {
+        await finalizeContestResults(manager, id);
+      }
       const events = [
         ...moved.map(({ id, from, to }) =>
           manager.create(ContestEventEntity, {
@@ -417,6 +425,7 @@ export class ContestsService {
     dto: DisqualifyParticipantDto,
   ) {
     return this.contestRepo.manager.transaction(async (manager) => {
+      await lockContestScores(manager, contestId);
       const participant = await this.lockParticipant(
         manager,
         contestId,
@@ -442,6 +451,7 @@ export class ContestsService {
         ContestEventType.PARTICIPANT_DISQUALIFIED,
         { participantId, disqualifiedBy, reason: dto.reason },
       );
+      await rankContest(manager, contestId);
 
       return saved;
     });
@@ -449,6 +459,7 @@ export class ContestsService {
 
   reinstate(contestId: string, participantId: string, reinstatedBy: string) {
     return this.contestRepo.manager.transaction(async (manager) => {
+      await lockContestScores(manager, contestId);
       const participant = await this.lockParticipant(
         manager,
         contestId,
@@ -479,6 +490,7 @@ export class ContestsService {
         ContestEventType.PARTICIPANT_REINSTATED,
         { participantId, reinstatedBy },
       );
+      await rankContest(manager, contestId);
 
       return saved;
     });
