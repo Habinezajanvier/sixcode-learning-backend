@@ -208,6 +208,20 @@ export class ContestParticipantEntity extends BaseModel {
   learnerReference: string;
 
   @Column({
+    name: 'display_name',
+    type: 'varchar',
+    length: 255,
+    nullable: true,
+  })
+  displayName: string | null;
+
+  @Column({ name: 'avatar_seed', type: 'varchar', length: 255, nullable: true })
+  avatarSeed: string | null;
+
+  @Column({ name: 'avatar_url', type: 'text', nullable: true })
+  avatarUrl: string | null;
+
+  @Column({
     type: 'varchar',
     length: 50,
     default: ContestParticipantStatus.REGISTERED,

@@ -17,6 +17,7 @@ import { ContestParticipationService } from '@/modules/contests/contest-particip
 import { SubmissionLifecycleService } from '@/modules/submission-lifecycle/submission-lifecycle.service';
 import { SubmissionsService } from '@/modules/submissions/submissions.service';
 import { insert as insertRow, latestDataSource } from './support/database';
+import { asLearner } from './support/learners';
 import { providerResult } from './support/execution';
 import { InMemoryMessageBus } from './support/message-bus';
 import { seedModule } from './support/seed';
@@ -103,7 +104,7 @@ describe('contest submissions', () => {
 
   const competitor = async (contestId: string) => {
     const learner = `competitor-${++learners}`;
-    await participation.register(learner, contestId);
+    await participation.register(asLearner(learner), contestId);
     return learner;
   };
 
@@ -112,7 +113,7 @@ describe('contest submissions', () => {
     contestId: string,
     contestExerciseId: string,
   ) =>
-    participation.submit(learner, contestId, {
+    participation.submit(asLearner(learner), contestId, {
       contestExerciseId,
       sourceSnapshot: [{ path: 'main.py', content: 'print(input()[::-1])' }],
     });

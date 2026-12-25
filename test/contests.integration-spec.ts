@@ -11,7 +11,6 @@ import {
   Permission,
   Role,
 } from '@/common/constants.common';
-import { PaginationDto } from '@/common/pagination.dto';
 import { ContestSubmissionEntity } from '@/database/models/contests.models';
 import { ContestParticipationService } from '@/modules/contests/contest-participation.service';
 import { ContestsService } from '@/modules/contests/contests.service';
@@ -26,8 +25,10 @@ import {
   insert as insertRow,
   latestDataSource,
 } from './support/database';
+import { asLearner } from './support/learners';
 import { seedModule } from './support/seed';
 import {
+  contestLeaderboardService,
   contestParticipationService,
   contestsService,
   exercisesService,
@@ -87,7 +88,7 @@ describe('contests', () => {
     );
 
   const submit = (learnerId: string, contestId: string, exerciseId: string) =>
-    participation.submit(learnerId, contestId, {
+    participation.submit(asLearner(learnerId), contestId, {
       contestExerciseId: exerciseId,
       sourceSnapshot: source,
     });
@@ -238,7 +239,10 @@ describe('contests', () => {
         end_at: new Date(Date.now() + 180 * MINUTE),
         duration_minutes: 30,
       });
-      const participant = await participation.register('early', contestId);
+      const participant = await participation.register(
+        asLearner('early'),
+        contestId,
+      );
       const row = await clock(participant.id);
 
       expect(row.started_at).toEqual(row.start_at);
@@ -252,7 +256,10 @@ describe('contests', () => {
       const contestExerciseId = await addExercise(contestId);
 
       const before = Date.now();
-      const participant = await participation.register('starter', contestId);
+      const participant = await participation.register(
+        asLearner('starter'),
+        contestId,
+      );
       const row = await clock(participant.id);
       const first = await submit('starter', contestId, contestExerciseId);
 
@@ -273,7 +280,10 @@ describe('contests', () => {
         end_at: new Date(Date.now() + 10 * MINUTE),
         duration_minutes: 60,
       });
-      const participant = await participation.register('capped', contestId);
+      const participant = await participation.register(
+        asLearner('capped'),
+        contestId,
+      );
       const row = await clock(participant.id);
 
       expect(row.deadline_at).toEqual(row.end_at);
@@ -281,10 +291,16 @@ describe('contests', () => {
 
     it('keeps the clock when a participant leaves and registers again', async () => {
       const contestId = await createContest({ duration_minutes: 30 });
-      const first = await participation.register('returning', contestId);
+      const first = await participation.register(
+        asLearner('returning'),
+        contestId,
+      );
 
       await participation.withdraw('returning', contestId);
-      const again = await participation.register('returning', contestId);
+      const again = await participation.register(
+        asLearner('returning'),
+        contestId,
+      );
 
       expect(again.startedAt).toEqual(first.startedAt);
       expect(again.deadlineAt).toEqual(first.deadlineAt);
@@ -296,7 +312,7 @@ describe('contests', () => {
         end_at: new Date(Date.now() + MINUTE),
       });
       const contestExerciseId = await addExercise(contestId);
-      await participation.register('closing', contestId);
+      await participation.register(asLearner('closing'), contestId);
       await db.query(
         `UPDATE contests SET end_at = now() - interval '1 second' WHERE id = $1`,
         [contestId],
@@ -310,7 +326,7 @@ describe('contests', () => {
     it('accepts submissions from the start, even before the scheduler runs', async () => {
       const contestId = await createContest({ status: 'published' });
       const contestExerciseId = await addExercise(contestId);
-      await participation.register('early', contestId);
+      await participation.register(asLearner('early'), contestId);
 
       await expect(
         submit('early', contestId, contestExerciseId),
@@ -320,7 +336,7 @@ describe('contests', () => {
     it('numbers concurrent attempts without gaps or duplicates', async () => {
       const contestId = await createContest();
       const contestExerciseId = await addExercise(contestId);
-      await participation.register('racer', contestId);
+      await participation.register(asLearner('racer'), contestId);
 
       const created = await Promise.all(
         Array.from({ length: 4 }, () =>
@@ -336,7 +352,7 @@ describe('contests', () => {
     it('enforces the submission limit per exercise', async () => {
       const contestId = await createContest({ submission_limit: 1 });
       const contestExerciseId = await addExercise(contestId);
-      await participation.register('limited', contestId);
+      await participation.register(asLearner('limited'), contestId);
 
       await submit('limited', contestId, contestExerciseId);
 
@@ -348,7 +364,10 @@ describe('contests', () => {
     it('accepts submissions after the personal deadline without scoring them', async () => {
       const contestId = await createContest({ duration_minutes: 30 });
       const contestExerciseId = await addExercise(contestId);
-      const participant = await participation.register('slow', contestId);
+      const participant = await participation.register(
+        asLearner('slow'),
+        contestId,
+      );
       await db.query(
         `UPDATE contest_participants
          SET started_at = now() - interval '40 minutes', deadline_at = now() - interval '10 minutes'
@@ -367,7 +386,10 @@ describe('contests', () => {
         late_submission_policy: 'reject',
       });
       const contestExerciseId = await addExercise(contestId);
-      const participant = await participation.register('strict', contestId);
+      const participant = await participation.register(
+        asLearner('strict'),
+        contestId,
+      );
       await db.query(
         `UPDATE contest_participants
          SET started_at = now() - interval '40 minutes', deadline_at = now() - interval '10 minutes'
@@ -388,11 +410,11 @@ describe('contests', () => {
     it('returns the original contest submission for a repeated key, even after the contest ends', async () => {
       const contestId = await createContest({ submission_limit: 1 });
       const contestExerciseId = await addExercise(contestId);
-      await participation.register('retrying', contestId);
+      await participation.register(asLearner('retrying'), contestId);
       const request = { contestExerciseId, sourceSnapshot: source };
 
       const first = await participation.submit(
-        'retrying',
+        asLearner('retrying'),
         contestId,
         request,
         'contest-key',
@@ -401,7 +423,7 @@ describe('contests', () => {
         contestId,
       ]);
       const again = await participation.submit(
-        'retrying',
+        asLearner('retrying'),
         contestId,
         request,
         'contest-key',
@@ -415,9 +437,9 @@ describe('contests', () => {
       const contestId = await createContest();
       const first = await addExercise(contestId);
       const second = await addExercise(contestId, ids.public);
-      await participation.register('mixing', contestId);
+      await participation.register(asLearner('mixing'), contestId);
       await participation.submit(
-        'mixing',
+        asLearner('mixing'),
         contestId,
         { contestExerciseId: first, sourceSnapshot: source },
         'mixed-key',
@@ -425,7 +447,7 @@ describe('contests', () => {
 
       await expect(
         participation.submit(
-          'mixing',
+          asLearner('mixing'),
           contestId,
           { contestExerciseId: second, sourceSnapshot: source },
           'mixed-key',
@@ -560,13 +582,16 @@ describe('contests', () => {
         NotFoundException,
       );
       await expect(
-        contests.leaderboard(contestId, new PaginationDto(), outsider),
+        contestLeaderboardService(db).view(contestId, outsider, {
+          page: 1,
+          limit: 20,
+        }),
       ).rejects.toThrow(NotFoundException);
       await expect(
-        participation.register('outsider', contestId),
+        participation.register(asLearner('outsider'), contestId),
       ).rejects.toThrow(NotFoundException);
       await expect(
-        participation.register('outsider', contestId, 'wrong-code'),
+        participation.register(asLearner('outsider'), contestId, 'wrong-code'),
       ).rejects.toThrow(NotFoundException);
     });
 
@@ -578,7 +603,7 @@ describe('contests', () => {
       ).resolves.toMatchObject({
         id: contestId,
       });
-      await participation.register('invited', contestId, inviteCode);
+      await participation.register(asLearner('invited'), contestId, inviteCode);
 
       const { items } = await contests.findAll(
         Object.assign(new GetContestsDto(), { limit: 100 }),
@@ -599,10 +624,10 @@ describe('contests', () => {
         NotFoundException,
       );
       await expect(
-        participation.register('late-invite', contestId, inviteCode),
+        participation.register(asLearner('late-invite'), contestId, inviteCode),
       ).rejects.toThrow(NotFoundException);
       await expect(
-        participation.register('late-invite', contestId, rotated),
+        participation.register(asLearner('late-invite'), contestId, rotated),
       ).resolves.toMatchObject({ learnerReference: 'late-invite' });
     });
 

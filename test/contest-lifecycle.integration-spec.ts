@@ -14,6 +14,7 @@ import { ContestParticipationService } from '@/modules/contests/contest-particip
 import { ContestsService } from '@/modules/contests/contests.service';
 import { CreateContestDto } from '@/modules/contests/dto/create-contest.dto';
 import { insert as insertRow, latestDataSource } from './support/database';
+import { asLearner } from './support/learners';
 import { seedModule } from './support/seed';
 import {
   contestParticipationService,
@@ -217,7 +218,7 @@ describe('contest lifecycle', () => {
 
     it('keeps a contest published once someone has registered or it has started', async () => {
       const registered = await published();
-      await participation.register('early-bird', registered);
+      await participation.register(asLearner('early-bird'), registered);
       const running = await published({ startAt: minutes(-5) });
 
       await expect(contests.unpublish(registered)).rejects.toThrow(
@@ -242,9 +243,9 @@ describe('contest lifecycle', () => {
         eventType: ContestEventType.CONTEST_CANCELLED,
         eventData: { cancelledBy: 'organiser', reason: 'Clash with exams' },
       });
-      await expect(participation.register('too-late', id)).rejects.toThrow(
-        'Registration for this contest is closed',
-      );
+      await expect(
+        participation.register(asLearner('too-late'), id),
+      ).rejects.toThrow('Registration for this contest is closed');
       await expect(contests.remove(id)).resolves.toBeUndefined();
     });
 
@@ -320,8 +321,8 @@ describe('contest lifecycle', () => {
         `SELECT id FROM contest_exercises WHERE contest_id = $1`,
         [id],
       );
-      await participation.register('competitor', id);
-      const entry = await participation.submit('competitor', id, {
+      await participation.register(asLearner('competitor'), id);
+      const entry = await participation.submit(asLearner('competitor'), id, {
         contestExerciseId,
         sourceSnapshot: [{ path: 'main.py', content: 'print(input())' }],
       });

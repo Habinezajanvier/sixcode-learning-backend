@@ -33,6 +33,7 @@ import { SubmissionHistoryService } from '../submissions/submission-history.serv
 import { SubmissionsService } from '../submissions/submissions.service';
 import { inviteCodeMatches } from './contest-invites';
 import { NOT_COUNTED } from './contest-scoring';
+import { displayProfile, type Learner } from './contest-learner';
 import {
   clockStart,
   participantDeadline,
@@ -69,7 +70,9 @@ export class ContestParticipationService {
     private readonly history: SubmissionHistoryService,
   ) {}
 
-  register(learnerReference: string, contestId: string, inviteCode?: string) {
+  register(learner: Learner, contestId: string, inviteCode?: string) {
+    const learnerReference = learner.id;
+
     return this.contestRepo.manager.transaction(async (manager) => {
       const contest = await this.lockContest(manager, contestId);
       const existing = await manager.findOneBy(ContestParticipantEntity, {
@@ -89,7 +92,9 @@ export class ContestParticipationService {
 
       this.assertRegistrationOpen(contest, now);
 
-      if (existing && COMPETING.includes(existing.status)) return existing;
+      if (existing && COMPETING.includes(existing.status)) {
+        return this.updateParticipant(manager, existing, learner);
+      }
 
       if (existing?.status === ContestParticipantStatus.DISQUALIFIED) {
         throw new ForbiddenException('You were disqualified from this contest');
@@ -106,6 +111,7 @@ export class ContestParticipationService {
         {
           contestId,
           learnerReference,
+          ...displayProfile(learner),
           status: ContestParticipantStatus.REGISTERED,
           registeredAt,
           startedAt,
@@ -159,11 +165,12 @@ export class ContestParticipationService {
   }
 
   async submit(
-    learnerReference: string,
+    learner: Learner,
     contestId: string,
     dto: CreateContestSubmissionDto,
     idempotencyKey?: string,
   ) {
+    const learnerReference = learner.id;
     const replay = (manager: EntityManager) =>
       idempotencyKey
         ? this.findIdempotent(
@@ -195,7 +202,7 @@ export class ContestParticipationService {
           );
         }
 
-        const participant = await this.findCompetingParticipant(
+        const found = await this.findCompetingParticipant(
           manager,
           contestId,
           learnerReference,
@@ -208,10 +215,12 @@ export class ContestParticipationService {
           'Contest exercise',
         );
 
-        if (participant.status === ContestParticipantStatus.REGISTERED) {
-          participant.status = ContestParticipantStatus.ACTIVE;
-          await manager.save(participant);
-        }
+        const participant = await this.updateParticipant(
+          manager,
+          found,
+          learner,
+          { status: ContestParticipantStatus.ACTIVE },
+        );
 
         const isLate = now > participant.deadlineAt;
 
@@ -524,5 +533,25 @@ export class ContestParticipationService {
     return manager.save(
       manager.create(ContestEventEntity, { contestId, eventType, eventData }),
     );
+  }
+
+  private async updateParticipant(
+    manager: EntityManager,
+    participant: ContestParticipantEntity,
+    learner: Learner,
+    changes: Partial<ContestParticipantEntity> = {},
+  ) {
+    const next: Partial<ContestParticipantEntity> = {
+      ...displayProfile(learner),
+      ...changes,
+    };
+    const changed = (
+      Object.keys(next) as (keyof ContestParticipantEntity)[]
+    ).some((key) => participant[key] !== next[key]);
+
+    if (!changed) return participant;
+
+    manager.merge(ContestParticipantEntity, participant, next);
+    return manager.save(participant);
   }
 }

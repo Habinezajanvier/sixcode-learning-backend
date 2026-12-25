@@ -9,6 +9,7 @@ import {
   ContestEntity,
   ContestEventEntity,
   ContestExerciseEntity,
+  ContestExerciseScoreEntity,
   ContestParticipantEntity,
   ContestResultEntity,
   ContestSubmissionEntity,
@@ -35,6 +36,7 @@ import type { ExecutionJobSettings } from '@/modules/execution-jobs/execution-jo
 import { ExecutionJobsService } from '@/modules/execution-jobs/execution-jobs.service';
 import type { MessageBus } from '@/modules/messaging/message-bus';
 import { InMemoryMessageBus } from './message-bus';
+import { ContestLeaderboardService } from '@/modules/contests/contest-leaderboard.service';
 import { ContestParticipationService } from '@/modules/contests/contest-participation.service';
 import { ContestsService } from '@/modules/contests/contests.service';
 import { ExercisesService } from '@/modules/exercises/exercises.service';
@@ -115,8 +117,15 @@ export function contestsService(db: DataSource) {
     db.getRepository(ContestEntity),
     db.getRepository(ContestExerciseEntity),
     db.getRepository(ContestParticipantEntity),
-    db.getRepository(ContestResultEntity),
     db.getRepository(ContestEventEntity),
+  );
+}
+
+export function contestLeaderboardService(db: DataSource) {
+  return new ContestLeaderboardService(
+    db.getRepository(ContestResultEntity),
+    db.getRepository(ContestExerciseScoreEntity),
+    contestsService(db),
   );
 }
 
