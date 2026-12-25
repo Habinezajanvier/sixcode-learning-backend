@@ -7,6 +7,8 @@ import { AssessmentProfilesModule } from '../assessment-profiles/assessment-prof
 import { AssessmentModule } from '../assessment/assessment.module';
 import { ExecutionJobsModule } from '../execution-jobs/execution-jobs.module';
 import { ProgressModule } from '../progress/progress.module';
+import { AcademySubmissionsController } from './academy-submissions.controller';
+import { SubmissionHistoryService } from './submission-history.service';
 import { SubmissionsController } from './submissions.controller';
 import { SubmissionsService } from './submissions.service';
 
@@ -18,8 +20,8 @@ import { SubmissionsService } from './submissions.service';
     AssessmentModule,
     ExecutionJobsModule,
   ],
-  controllers: [SubmissionsController],
-  providers: [SubmissionsService],
-  exports: [SubmissionsService],
+  controllers: [SubmissionsController, AcademySubmissionsController],
+  providers: [SubmissionsService, SubmissionHistoryService],
+  exports: [SubmissionsService, SubmissionHistoryService],
 })
 export class SubmissionsModule {}

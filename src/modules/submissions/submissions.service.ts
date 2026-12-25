@@ -15,11 +15,7 @@ import {
   SubmissionStatus,
 } from '@/common/constants.common';
 import type { AssessmentSnapshot } from '@/database/models/assessment.models';
-import { ContestSubmissionEntity } from '@/database/models/contests.models';
-import {
-  ExecutionJobEntity,
-  type ExecutionSettings,
-} from '@/database/models/execution.models';
+import type { ExecutionSettings } from '@/database/models/execution.models';
 import {
   ExerciseEntity,
   ExerciseLanguageEntity,
@@ -29,7 +25,6 @@ import {
   SubmissionEntity,
 } from '@/database/models/submissions.models';
 import { isUniqueViolation } from '@/helpers/database-error.helper';
-import { paginate } from '@/helpers/pagination.helper';
 import { findOneOrFail } from '@/helpers/repository.helper';
 import {
   isAutomatedAssessment,
@@ -40,38 +35,16 @@ import {
   withFunctionHarness,
 } from '../assessment/function-harness';
 import { AssessmentProfilesService } from '../assessment-profiles/assessment-profiles.service';
-import { AssessmentService } from '../assessment/assessment.service';
 import { ExecutionJobsService } from '../execution-jobs/execution-jobs.service';
 import { resolveExecutionSettings } from '../execution-profiles/execution-settings';
 import { executionRequestErrors } from '../execution/execution-request';
 import { ProgressService } from '../progress/progress.service';
 import { CreateSubmissionDto } from './dto/create-submission.dto';
-import { GetSubmissionsDto } from './dto/get-submissions.dto';
+import { SubmissionHistoryService } from './submission-history.service';
 import {
   type SubmissionOutcome,
   transitionSubmission,
 } from './submission-lifecycle';
-
-const LEARNER_FIELDS = [
-  'submission.id',
-  'submission.exerciseId',
-  'submission.context',
-  'submission.attemptNumber',
-  'submission.status',
-  'submission.score',
-  'submission.maxScore',
-  'submission.passed',
-  'submission.submittedAt',
-  'submission.completedAt',
-  'submission.createdAt',
-  'submission.updatedAt',
-];
-
-const LANGUAGE_FIELDS = [
-  'profile.id',
-  'profile.language',
-  'profile.languageVersion',
-];
 
 export interface SubmitOptions {
   context: SubmissionContext;
@@ -101,7 +74,7 @@ export class SubmissionsService {
 
     private readonly executionJobs: ExecutionJobsService,
 
-    private readonly assessmentService: AssessmentService,
+    private readonly history: SubmissionHistoryService,
   ) {}
 
   async create(
@@ -170,7 +143,7 @@ export class SubmissionsService {
 
     if (created) await this.executionJobs.dispatchPending(submission.id);
 
-    return this.findOne(learnerReference, submission.id);
+    return this.history.findOne(learnerReference, submission.id);
   }
 
   async findIdempotent(
@@ -317,91 +290,6 @@ export class SubmissionsService {
     outcome: SubmissionOutcome = {},
   ) {
     return transitionSubmission(manager, id, status, outcome);
-  }
-
-  findAll(learnerReference: string, query: GetSubmissionsDto) {
-    const qb = this.submissionRepo
-      .createQueryBuilder('submission')
-      .select(LEARNER_FIELDS)
-      .leftJoin('submission.executionProfile', 'profile')
-      .addSelect(LANGUAGE_FIELDS)
-      .where('submission.learnerReference = :learnerReference', {
-        learnerReference,
-      });
-
-    if (query.exerciseId) {
-      qb.andWhere('submission.exerciseId = :exerciseId', {
-        exerciseId: query.exerciseId,
-      });
-    }
-    if (query.status) {
-      qb.andWhere('submission.status = :status', { status: query.status });
-    }
-    if (query.context) {
-      qb.andWhere('submission.context = :context', { context: query.context });
-    }
-
-    return paginate(qb, query, 'submittedAt');
-  }
-
-  async findOne(learnerReference: string, id: string) {
-    const submission = await this.submissionRepo
-      .createQueryBuilder('submission')
-      .select([
-        ...LEARNER_FIELDS,
-        'submission.sourceSnapshot',
-        'submission.feedback',
-      ])
-      .leftJoin('submission.executionProfile', 'profile')
-      .addSelect(LANGUAGE_FIELDS)
-      .where('submission.id = :id', { id })
-      .andWhere('submission.learnerReference = :learnerReference', {
-        learnerReference,
-      })
-      .getOne();
-
-    if (!submission) throw new NotFoundException('Submission not found');
-
-    const { manager } = this.submissionRepo;
-    const [job, contest] = await Promise.all([
-      manager.findOne(ExecutionJobEntity, {
-        where: { submissionId: id },
-        select: { id: true, status: true, startedAt: true, completedAt: true },
-        order: { attempt: 'DESC' },
-      }),
-      manager.findOne(ContestSubmissionEntity, {
-        where: { submissionId: id },
-        select: {
-          id: true,
-          contestId: true,
-          contestExerciseId: true,
-          attemptNumber: true,
-          isLate: true,
-          status: true,
-        },
-      }),
-    ]);
-
-    return {
-      ...submission,
-      execution: job
-        ? {
-            status: job.status,
-            startedAt: job.startedAt,
-            completedAt: job.completedAt,
-          }
-        : null,
-      contest: contest
-        ? {
-            contestId: contest.contestId,
-            contestExerciseId: contest.contestExerciseId,
-            attemptNumber: contest.attemptNumber,
-            isLate: contest.isLate,
-            status: contest.status,
-          }
-        : null,
-      assessment: await this.assessmentService.feedback(manager, submission.id),
-    };
   }
 
   private async languageProfileId(

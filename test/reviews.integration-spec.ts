@@ -26,6 +26,7 @@ import { seedModule } from './support/seed';
 import {
   executionJobsService,
   reviewsService,
+  submissionHistoryService,
   submissionsService,
 } from './support/services';
 
@@ -157,7 +158,7 @@ describe('manual review', () => {
       queue.items.find((item) => item.id === review.id)!.submission,
     ).toMatchObject({ id: submissionId, learnerReference: learner });
 
-    const { assessment: summary } = await submissions.findOne(
+    const { assessment: summary } = await submissionHistoryService(db).findOne(
       learner,
       submissionId,
     );
@@ -219,7 +220,7 @@ describe('manual review', () => {
       currentAssessmentResultId: review.assessmentResultId,
     });
 
-    const { assessment: summary } = await submissions.findOne(
+    const { assessment: summary } = await submissionHistoryService(db).findOne(
       learner,
       submissionId,
     );
@@ -326,10 +327,9 @@ describe('manual review', () => {
         feedback: null,
       });
 
-      const { assessment: summary } = await submissions.findOne(
-        learner,
-        submissionId,
-      );
+      const { assessment: summary } = await submissionHistoryService(
+        db,
+      ).findOne(learner, submissionId);
       expect(summary).toMatchObject({
         status: AssessmentStatus.COMPLETED,
         score: 5,

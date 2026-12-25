@@ -87,4 +87,12 @@ export class ProgressController {
   ) {
     return this.progressService.findExerciseProgress(learner, query);
   }
+
+  @Get('exercises/:exerciseId')
+  exerciseProgress(
+    @CurrentUser('id') learner: string,
+    @Param('exerciseId', ParseUUIDPipe) exerciseId: string,
+  ) {
+    return this.progressService.exerciseProgress(learner, exerciseId);
+  }
 }
