@@ -30,7 +30,11 @@ import { paginate } from '@/helpers/pagination.helper';
 import { findOneOrFail } from '@/helpers/repository.helper';
 import { SubmissionsService } from '../submissions/submissions.service';
 import { inviteCodeMatches } from './contest-invites';
-import { clockStart, participantDeadline } from './contest-schedule';
+import {
+  clockStart,
+  participantDeadline,
+  scheduledStatus,
+} from './contest-schedule';
 import { CreateContestSubmissionDto } from './dto/create-contest-submission.dto';
 
 const OPEN_FOR_REGISTRATION = [
@@ -168,7 +172,7 @@ export class ContestParticipationService {
         );
         const now = new Date();
 
-        if (contest.status !== ContestStatus.ACTIVE || now < contest.startAt) {
+        if (scheduledStatus(contest, now) !== ContestStatus.ACTIVE) {
           throw new BadRequestException(
             'This contest is not accepting submissions',
           );

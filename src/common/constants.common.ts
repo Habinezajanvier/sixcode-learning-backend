@@ -265,6 +265,10 @@ export enum ContestScoringStrategy {
 }
 
 export enum ContestEventType {
+  CONTEST_PUBLISHED = 'contest_published',
+  CONTEST_UNPUBLISHED = 'contest_unpublished',
+  CONTEST_CANCELLED = 'contest_cancelled',
+  STATUS_CHANGED = 'status_changed',
   PARTICIPANT_REGISTERED = 'participant_registered',
   PARTICIPANT_WITHDRAWN = 'participant_withdrawn',
   SUBMISSION_RECEIVED = 'submission_received',

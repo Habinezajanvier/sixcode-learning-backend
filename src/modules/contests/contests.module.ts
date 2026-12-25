@@ -29,5 +29,6 @@ import { ContestsService } from './contests.service';
   ],
   controllers: [ContestsController, ContestParticipationController],
   providers: [ContestsService, ContestParticipationService],
+  exports: [ContestsService],
 })
 export class ContestsModule {}

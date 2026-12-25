@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 
+import { ContestsService } from '../contests/contests.service';
 import { ExecutionJobsService } from '../execution-jobs/execution-jobs.service';
 import { FileMigrationService } from '../files/file-migration.service';
 import { FilesService } from '../files/files.service';
@@ -13,7 +14,13 @@ export class JobsService {
     private readonly fileMigrationService: FileMigrationService,
     private readonly executionJobsService: ExecutionJobsService,
     private readonly submissionLifecycleService: SubmissionLifecycleService,
+    private readonly contestsService: ContestsService,
   ) {}
+
+  @Cron(CronExpression.EVERY_MINUTE)
+  async advanceContests(): Promise<void> {
+    await this.contestsService.advance();
+  }
 
   @Cron(CronExpression.EVERY_30_SECONDS)
   async sweepExecutionJobs(): Promise<void> {

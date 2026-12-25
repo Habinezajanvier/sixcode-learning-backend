@@ -17,7 +17,6 @@ import { ContestParticipationService } from '@/modules/contests/contest-particip
 import { ContestsService } from '@/modules/contests/contests.service';
 import { CreateContestDto } from '@/modules/contests/dto/create-contest.dto';
 import { GetContestsDto } from '@/modules/contests/dto/get-contests.dto';
-import { UpdateContestDto } from '@/modules/contests/dto/update-contest.dto';
 import { GetExercisesDto } from '@/modules/exercises/dto/get-exercises.dto';
 import { ExercisesService } from '@/modules/exercises/exercises.service';
 import { SubmissionsService } from '@/modules/submissions/submissions.service';
@@ -291,27 +290,31 @@ describe('contests', () => {
       expect(again.deadlineAt).toEqual(first.deadlineAt);
     });
 
-    it('moves participant clocks when the contest is rescheduled', async () => {
-      const startAt = new Date(Date.now() + 60 * MINUTE);
+    it('refuses submissions once the contest has ended, even before the scheduler runs', async () => {
       const contestId = await createContest({
-        status: 'published',
-        start_at: startAt,
-        end_at: new Date(Date.now() + 180 * MINUTE),
+        start_at: new Date(Date.now() - 120 * MINUTE),
+        end_at: new Date(Date.now() + MINUTE),
       });
-      const participant = await participation.register('moved', contestId);
-      const later = new Date(startAt.getTime() + 30 * MINUTE);
-
-      await contests.update(
-        contestId,
-        Object.assign(new UpdateContestDto(), {
-          startAt: later,
-          durationMinutes: 45,
-        }),
+      const contestExerciseId = await addExercise(contestId);
+      await participation.register('closing', contestId);
+      await db.query(
+        `UPDATE contests SET end_at = now() - interval '1 second' WHERE id = $1`,
+        [contestId],
       );
-      const row = await clock(participant.id);
 
-      expect(row.started_at).toEqual(later);
-      expect(row.deadline_at).toEqual(new Date(later.getTime() + 45 * MINUTE));
+      await expect(
+        submit('closing', contestId, contestExerciseId),
+      ).rejects.toThrow('This contest is not accepting submissions');
+    });
+
+    it('accepts submissions from the start, even before the scheduler runs', async () => {
+      const contestId = await createContest({ status: 'published' });
+      const contestExerciseId = await addExercise(contestId);
+      await participation.register('early', contestId);
+
+      await expect(
+        submit('early', contestId, contestExerciseId),
+      ).resolves.toMatchObject({ attemptNumber: 1 });
     });
 
     it('numbers concurrent attempts without gaps or duplicates', async () => {
@@ -487,7 +490,11 @@ describe('contests', () => {
     });
 
     it('reveals contest exercises to learners only once the contest is running', async () => {
-      const scheduledId = await createContest({ status: 'scheduled' });
+      const scheduledId = await createContest({
+        status: 'scheduled',
+        start_at: new Date(Date.now() + 60 * MINUTE),
+        end_at: new Date(Date.now() + 180 * MINUTE),
+      });
       await addExercise(scheduledId);
       const activeId = await createContest();
       await addExercise(activeId);
@@ -520,11 +527,14 @@ describe('contests', () => {
           title: 'Invite only',
           startAt: new Date(Date.now() - 60 * MINUTE),
           endAt: new Date(Date.now() + 120 * MINUTE),
-          status: ContestStatus.ACTIVE,
           visibility: ContestVisibility.PRIVATE,
         }),
       );
       contestId = contest.id;
+      await db.query(`UPDATE contests SET status = $2 WHERE id = $1`, [
+        contestId,
+        ContestStatus.ACTIVE,
+      ]);
       inviteCode = contest.inviteCode!;
     });
 

@@ -21,6 +21,7 @@ import {
   CreateContestExerciseDto,
   UpdateContestExerciseDto,
 } from './dto/contest-exercise.dto';
+import { CancelContestDto } from './dto/cancel-contest.dto';
 import { CreateContestDto } from './dto/create-contest.dto';
 import {
   GetContestParticipantsDto,
@@ -66,6 +67,31 @@ export class ContestsController {
     @Body() dto: UpdateContestDto,
   ) {
     return this.contestsService.update(id, dto);
+  }
+
+  @Permissions(Permission.ACADEMY)
+  @Post(':id/publish')
+  @HttpCode(HttpStatus.OK)
+  publish(@Param('id', ParseUUIDPipe) id: string) {
+    return this.contestsService.publish(id);
+  }
+
+  @Permissions(Permission.ACADEMY)
+  @Post(':id/unpublish')
+  @HttpCode(HttpStatus.OK)
+  unpublish(@Param('id', ParseUUIDPipe) id: string) {
+    return this.contestsService.unpublish(id);
+  }
+
+  @Permissions(Permission.ACADEMY)
+  @Post(':id/cancel')
+  @HttpCode(HttpStatus.OK)
+  cancel(
+    @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser('id') user: string,
+    @Body() dto: CancelContestDto,
+  ) {
+    return this.contestsService.cancel(id, user, dto);
   }
 
   @Permissions(Permission.ACADEMY)

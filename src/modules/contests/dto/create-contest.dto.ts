@@ -13,7 +13,6 @@ import {
 
 import {
   ContestScoringStrategy,
-  ContestStatus,
   ContestVisibility,
   LateSubmissionPolicy,
   LeaderboardVisibility,
@@ -55,10 +54,6 @@ export class CreateContestDto {
   @IsInt()
   @Min(1)
   durationMinutes?: number | null;
-
-  @IsOptional()
-  @IsEnum(ContestStatus)
-  status?: ContestStatus;
 
   @IsOptional()
   @IsEnum(ContestVisibility)
