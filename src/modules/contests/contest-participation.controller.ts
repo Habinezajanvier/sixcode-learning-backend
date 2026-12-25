@@ -35,6 +35,14 @@ export class ContestParticipationController {
     return this.participationService.register(learner, id, dto.inviteCode);
   }
 
+  @Get('registration')
+  registration(
+    @CurrentUser('id') learner: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.participationService.registration(learner, id);
+  }
+
   @Delete('registration')
   @HttpCode(HttpStatus.NO_CONTENT)
   withdraw(

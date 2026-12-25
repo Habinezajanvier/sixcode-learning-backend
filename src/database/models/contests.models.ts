@@ -24,6 +24,7 @@ import { enumCheck } from '../../utils/enum';
 import { AssessmentProfileVersionEntity } from './assessment.models';
 import { BaseModel, ImmutableModel } from './base.models';
 import { ExerciseEntity } from './exercises.models';
+import { LearningPathEntity } from './learning-paths.models';
 import { SubmissionEntity } from './submissions.models';
 
 const score = {
@@ -129,6 +130,14 @@ export class ContestEntity extends BaseModel {
   @Column({ name: 'ranking_configuration', type: 'jsonb', default: {} })
   rankingConfiguration: Record<string, unknown>;
 
+  @Column({ name: 'learning_path_id', type: 'uuid', nullable: true })
+  @Index()
+  learningPathId: string | null;
+
+  @ManyToOne(() => LearningPathEntity, { nullable: true, onDelete: 'RESTRICT' })
+  @JoinColumn({ name: 'learning_path_id' })
+  learningPath: LearningPathEntity | null;
+
   @OneToMany(() => ContestExerciseEntity, (exercise) => exercise.contest)
   exercises: ContestExerciseEntity[];
 }
@@ -223,6 +232,12 @@ export class ContestParticipantEntity extends BaseModel {
 
   @Column({ name: 'final_rank', type: 'int', nullable: true })
   finalRank: number | null;
+
+  @Column({ name: 'disqualified_at', type: 'timestamptz', nullable: true })
+  disqualifiedAt: Date | null;
+
+  @Column({ name: 'disqualification_reason', type: 'text', nullable: true })
+  disqualificationReason: string | null;
 }
 
 @Entity('contest_submissions')

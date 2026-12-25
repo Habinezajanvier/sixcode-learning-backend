@@ -6,7 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, Not, Repository } from 'typeorm';
+import { EntityManager, In, Not, Repository } from 'typeorm';
 
 import {
   ContestEventType,
@@ -14,6 +14,7 @@ import {
   ContestStatus,
   ContestSubmissionStatus,
   ContestVisibility,
+  EnrollmentStatus,
   LateSubmissionPolicy,
   SubmissionContext,
 } from '@/common/constants.common';
@@ -25,6 +26,7 @@ import {
   ContestParticipantEntity,
   ContestSubmissionEntity,
 } from '@/database/models/contests.models';
+import { EnrollmentEntity } from '@/database/models/progress.models';
 import { isUniqueViolation } from '@/helpers/database-error.helper';
 import { paginate } from '@/helpers/pagination.helper';
 import { findOneOrFail } from '@/helpers/repository.helper';
@@ -41,6 +43,10 @@ const OPEN_FOR_REGISTRATION = [
   ContestStatus.PUBLISHED,
   ContestStatus.SCHEDULED,
   ContestStatus.ACTIVE,
+];
+const ELIGIBLE_ENROLLMENTS = [
+  EnrollmentStatus.ACTIVE,
+  EnrollmentStatus.COMPLETED,
 ];
 const COMPETING = [
   ContestParticipantStatus.REGISTERED,
@@ -85,6 +91,7 @@ export class ContestParticipationService {
         throw new ForbiddenException('You were disqualified from this contest');
       }
 
+      await this.assertEligible(manager, contest, learnerReference);
       await this.assertCapacity(manager, contest);
 
       const registeredAt = existing?.registeredAt ?? now;
@@ -128,6 +135,12 @@ export class ContestParticipationService {
         contestId,
         learnerReference,
       );
+
+      if (participant.status === ContestParticipantStatus.ACTIVE) {
+        throw new ConflictException(
+          'You cannot withdraw after submitting to this contest',
+        );
+      }
 
       participant.status = ContestParticipantStatus.WITHDRAWN;
       await manager.save(participant);
@@ -313,6 +326,27 @@ export class ContestParticipationService {
     return contestSubmission;
   }
 
+  async registration(learnerReference: string, contestId: string) {
+    const participant = await this.contestRepo.manager.findOneBy(
+      ContestParticipantEntity,
+      { contestId, learnerReference },
+    );
+
+    if (!participant) {
+      throw new NotFoundException('You are not registered for this contest');
+    }
+
+    return {
+      id: participant.id,
+      status: participant.status,
+      registeredAt: participant.registeredAt,
+      startedAt: participant.startedAt,
+      deadlineAt: participant.deadlineAt,
+      disqualificationReason: participant.disqualificationReason,
+      serverTime: new Date(),
+    };
+  }
+
   findSubmissions(
     learnerReference: string,
     contestId: string,
@@ -371,6 +405,26 @@ export class ContestParticipationService {
       now >= closesAt
     ) {
       throw new BadRequestException('Registration for this contest is closed');
+    }
+  }
+
+  private async assertEligible(
+    manager: EntityManager,
+    contest: ContestEntity,
+    learnerReference: string,
+  ) {
+    if (!contest.learningPathId) return;
+
+    const enrolled = await manager.existsBy(EnrollmentEntity, {
+      learnerReference,
+      learningPathId: contest.learningPathId,
+      status: In(ELIGIBLE_ENROLLMENTS),
+    });
+
+    if (!enrolled) {
+      throw new ForbiddenException(
+        'This contest is only open to learners enrolled in its learning path',
+      );
     }
   }
 

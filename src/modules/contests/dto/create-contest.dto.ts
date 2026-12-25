@@ -7,6 +7,7 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -88,4 +89,8 @@ export class CreateContestDto {
   @IsOptional()
   @IsObject()
   rankingConfiguration?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsUUID()
+  learningPathId?: string | null;
 }
