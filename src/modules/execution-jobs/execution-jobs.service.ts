@@ -34,13 +34,12 @@ import {
   EXECUTION_JOB_SETTINGS,
   type ExecutionJobSettings,
 } from './execution-jobs.config';
+import { ACTIVE_JOB_STATUSES, canTransitionJob } from './execution-job-states';
 import {
   planRuns,
   retryDelayMs,
   submissionFailureReason,
 } from './execution-plan';
-
-const ACTIVE = [ExecutionJobStatus.QUEUED, ExecutionJobStatus.RUNNING];
 
 type CleanupMessage = ExecutionCleanupMessage & { messageId: string };
 
@@ -118,7 +117,7 @@ export class ExecutionJobsService {
       if (
         !job ||
         job.attempt !== message.attempt ||
-        !ACTIVE.includes(job.status)
+        !ACTIVE_JOB_STATUSES.includes(job.status)
       ) {
         logger.info('Ignoring a stale execution result', {
           jobId: message.jobId,
@@ -157,7 +156,7 @@ export class ExecutionJobsService {
         completedAt: () => 'now()',
         leaseExpiresAt: null,
       })
-      .where({ submissionId, status: In(ACTIVE) })
+      .where({ submissionId, status: In(ACTIVE_JOB_STATUSES) })
       .returning(['id'])
       .execute();
 
@@ -249,7 +248,9 @@ export class ExecutionJobsService {
   ): Promise<Applied> {
     switch (message.type) {
       case 'started': {
-        if (job.status !== ExecutionJobStatus.QUEUED) return NOTHING;
+        if (!canTransitionJob(job.status, ExecutionJobStatus.RUNNING)) {
+          return NOTHING;
+        }
 
         const leaseMs = Math.min(message.leaseMs, this.settings.maxLeaseMs);
         await manager.update(ExecutionJobEntity, job.id, {

@@ -109,6 +109,15 @@ describe('function harness', () => {
       ]);
     });
 
+    it('refuses an entry point the submission does not contain', () => {
+      expect(
+        functionHarnessErrors(python, [{ path: 'other.py', content: '' }]),
+      ).toEqual(['A function assessment needs an entry point']);
+      expect(
+        functionHarnessErrors(python, [{ path: './main.py', content: '' }]),
+      ).toEqual([]);
+    });
+
     it('runs Python through a separate harness file', () => {
       const learner = [
         { path: 'util.py', content: 'X = 1' },

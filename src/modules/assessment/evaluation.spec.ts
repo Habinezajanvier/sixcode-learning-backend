@@ -138,6 +138,26 @@ describe('evaluateAssessment', () => {
     expect(JSON.stringify(evaluation)).not.toContain('t1 out');
   });
 
+  it('treats a program that printed nothing as empty output', () => {
+    const evaluation = evaluateAssessment({
+      settings: settings(),
+      testCases: [
+        testCase('t1', { expectedOutput: null }),
+        testCase('t2', { expectedOutput: 'something' }),
+      ],
+      runs: [run('t1', { stdout: null }), run('t2', { stdout: null })],
+    });
+
+    expect(statuses(evaluation)).toEqual([
+      ['t1', PASSED, null],
+      ['t2', FAILED, TestFailureReason.WRONG_ANSWER],
+    ]);
+    expect(evaluation.outcomes.map((outcome) => outcome.actualResult)).toEqual([
+      { output: '' },
+      { output: '' },
+    ]);
+  });
+
   it("uses a test case's own comparison before the exercise's", () => {
     const evaluation = evaluateAssessment({
       settings: settings({

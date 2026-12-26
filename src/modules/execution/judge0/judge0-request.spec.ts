@@ -100,6 +100,24 @@ describe('toJudge0Submission', () => {
     expect(read(body.additional_files, 'lib/util.py')).toBe('X = 1');
   });
 
+  it.each([
+    ['without an entry point', null],
+    ['whose entry point is missing', 'app.py'],
+  ])('refuses a multi-file project %s', (_case, entryPoint) => {
+    expect(() => submission({ entryPoint }, [util, main])).toThrow(
+      expect.objectContaining({
+        kind: ProviderErrorKind.UNSUPPORTED,
+        message: 'A multi-file project needs an entry point or a run command',
+      }),
+    );
+  });
+
+  it('runs a single file without naming an entry point', () => {
+    expect(decode(submission({ entryPoint: null }).source_code)).toBe(
+      main.content,
+    );
+  });
+
   it('packs a project with run and compile scripts', () => {
     const body = submission(
       {

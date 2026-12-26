@@ -44,6 +44,16 @@ import {
   lockContestScores,
   rankContest,
 } from './contest-scoring';
+import {
+  canCancel,
+  canDelete,
+  canDisqualify,
+  canRotateInvite,
+  canUnpublish,
+  COMPETING,
+  participantsLocked,
+  reinstatedStatus,
+} from './contest-transitions';
 import { CancelContestDto } from './dto/cancel-contest.dto';
 import {
   CreateContestExerciseDto,
@@ -57,14 +67,6 @@ import {
 } from './dto/get-contests.dto';
 import { UpdateContestDto } from './dto/update-contest.dto';
 
-const DELETABLE_STATUSES = [ContestStatus.DRAFT, ContestStatus.CANCELLED];
-const BEFORE_START = [ContestStatus.PUBLISHED, ContestStatus.SCHEDULED];
-const INVITES_ROTATABLE = [ContestStatus.DRAFT, ...SCHEDULED_STATUSES];
-const CLOSED = [ContestStatus.FINALIZED, ContestStatus.CANCELLED];
-const COMPETING = [
-  ContestParticipantStatus.REGISTERED,
-  ContestParticipantStatus.ACTIVE,
-];
 const ADVANCE_SCHEDULES = `
   WITH "due" AS (
     SELECT "id", "status" AS "from",
@@ -231,10 +233,7 @@ export class ContestsService {
     return this.contestRepo.manager.transaction(async (manager) => {
       const contest = await this.lockContest(manager, id);
 
-      if (
-        !BEFORE_START.includes(contest.status) ||
-        new Date() >= contest.startAt
-      ) {
+      if (!canUnpublish(contest, new Date())) {
         throw new ConflictException(
           'Only a published contest that has not started can be unpublished',
         );
@@ -265,11 +264,7 @@ export class ContestsService {
   cancel(id: string, cancelledBy: string, dto: CancelContestDto) {
     return this.contestRepo.manager.transaction(async (manager) => {
       const contest = await this.lockContest(manager, id);
-      const cancellable =
-        contest.status === ContestStatus.DRAFT ||
-        (BEFORE_START.includes(contest.status) && new Date() < contest.startAt);
-
-      if (!cancellable) {
+      if (!canCancel(contest, new Date())) {
         throw new ConflictException(
           'Only a contest that has not started can be cancelled',
         );
@@ -329,7 +324,7 @@ export class ContestsService {
     if (contest.visibility !== ContestVisibility.PRIVATE) {
       throw new BadRequestException('Only private contests have invite codes');
     }
-    if (!INVITES_ROTATABLE.includes(contest.status)) {
+    if (!canRotateInvite(contest.status)) {
       throw new ConflictException(
         'The invite code of a finished contest cannot be changed',
       );
@@ -344,7 +339,7 @@ export class ContestsService {
   async remove(id: string) {
     const contest = await this.findById(id);
 
-    if (!DELETABLE_STATUSES.includes(contest.status)) {
+    if (!canDelete(contest.status)) {
       throw new ConflictException(
         'Only draft or cancelled contests can be deleted',
       );
@@ -419,7 +414,7 @@ export class ContestsService {
         participantId,
       );
 
-      if (!COMPETING.includes(participant.status)) {
+      if (!canDisqualify(participant.status)) {
         throw new ConflictException(
           'Only a registered participant can be disqualified',
         );
@@ -464,9 +459,7 @@ export class ContestsService {
       });
       const saved = await manager.save(
         manager.merge(ContestParticipantEntity, participant, {
-          status: submitted
-            ? ContestParticipantStatus.ACTIVE
-            : ContestParticipantStatus.REGISTERED,
+          status: reinstatedStatus(submitted),
           disqualifiedAt: null,
           disqualificationReason: null,
         }),
@@ -585,7 +578,7 @@ export class ContestsService {
   ) {
     const contest = await this.lockContest(manager, contestId);
 
-    if (CLOSED.includes(contest.status)) {
+    if (participantsLocked(contest.status)) {
       throw new ConflictException(
         'Participants of a finalized or cancelled contest cannot be changed',
       );
