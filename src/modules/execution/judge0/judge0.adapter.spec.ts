@@ -44,10 +44,13 @@ class FakeJudge0 {
   requests: string[] = [];
   createdToken: string | undefined = 'tok-1';
   deleted: string[] = [];
+  down = false;
 
   fetch = (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input);
     this.requests.push(`${init?.method} ${url.pathname}`);
+
+    if (this.down) return Promise.resolve(json(503, {}));
 
     if (url.pathname === '/config_info') {
       return Promise.resolve(json(200, this.config));
@@ -132,6 +135,16 @@ describe('Judge0Adapter', () => {
       await expect(adapter.discard!(handle)).resolves.toBeUndefined();
     });
 
+    it('reports an outage instead of treating it as deleted', async () => {
+      judge0.submissions['tok-1'] = [{ status: status(3) }];
+      judge0.down = true;
+
+      await expect(adapter.discard!(handle)).rejects.toMatchObject({
+        kind: ProviderErrorKind.UNAVAILABLE,
+        retryable: true,
+      });
+    });
+
     it('is not offered without the admin token', () => {
       expect(build(null).discard).toBeUndefined();
     });
@@ -173,6 +186,15 @@ describe('Judge0Adapter', () => {
         retryable: false,
       });
       expect(judge0.created).toEqual([]);
+    });
+
+    it('reports an outage during the language lookup as retryable', async () => {
+      judge0.down = true;
+
+      await expect(adapter.submit(request)).rejects.toMatchObject({
+        kind: ProviderErrorKind.UNAVAILABLE,
+        retryable: true,
+      });
     });
 
     it('refuses limits above the Judge0 maximums without retrying', async () => {

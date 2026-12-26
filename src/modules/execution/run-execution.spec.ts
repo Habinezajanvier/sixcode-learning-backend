@@ -72,6 +72,36 @@ describe('runExecution', () => {
     expect(provider.cancelled).toEqual(['run-1']);
   });
 
+  it('waits between polls on the real clock by default', async () => {
+    const provider = new FakeExecutionProvider({ pollsUntilFinished: 2 });
+
+    await expect(
+      runExecution(provider, request, { deadlineMs: 5000, pollIntervalMs: 5 }),
+    ).resolves.toMatchObject({ handle: { reference: 'run-1' } });
+  });
+
+  it('still stops when the provider fails to cancel', async () => {
+    const provider = new FakeExecutionProvider({ pollsUntilFinished: 100 });
+    provider.cancel = () => Promise.reject(new Error('provider unavailable'));
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      runExecution(provider, request, {
+        deadlineMs: 5000,
+        signal: controller.signal,
+        ...clock(),
+      }),
+    ).rejects.toThrow(ExecutionCancelledError);
+  });
+
+  it('describes a cancellation without a provider reference', () => {
+    expect(new ExecutionCancelledError()).toMatchObject({
+      reference: null,
+      message: 'The execution was cancelled',
+    });
+  });
+
   it('cancels and reports a retryable timeout when the provider is too slow', async () => {
     const provider = new FakeExecutionProvider({ pollsUntilFinished: 100 });
 

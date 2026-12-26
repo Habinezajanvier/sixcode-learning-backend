@@ -16,6 +16,7 @@ export class InMemoryMessageBus implements MessageBus {
   failPublishing = false;
   connected = true;
   stopped = false;
+  drains = true;
 
   publish(queue: string, message: object, options: PublishOptions) {
     if (this.failPublishing) {
@@ -50,7 +51,7 @@ export class InMemoryMessageBus implements MessageBus {
   stopConsuming() {
     this.stopped = true;
     this.handlers.clear();
-    return Promise.resolve(true);
+    return Promise.resolve(this.drains);
   }
 
   on(queue: string) {

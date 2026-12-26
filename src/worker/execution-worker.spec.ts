@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import {
   CompilationStatus,
   ExecutionFailureReason,
@@ -313,6 +315,40 @@ describe('ExecutionWorker', () => {
         ...cancellation,
         jobId: '44444444-4444-4444-8444-444444444444',
       });
+      await worker.handleJob(job);
+
+      expect(results()[1]).toMatchObject({ type: 'completed' });
+    });
+
+    it('forgets a cancellation after a day', async () => {
+      const { worker, results } = setup();
+      const now = jest.spyOn(Date, 'now').mockReturnValue(0);
+      try {
+        await worker.handleCancellation(cancellation);
+        now.mockReturnValue(24 * 60 * 60 * 1000 + 1);
+        await worker.handleCancellation({
+          ...cancellation,
+          jobId: randomUUID(),
+        });
+      } finally {
+        now.mockRestore();
+      }
+
+      await worker.handleJob(job);
+
+      expect(results()[1]).toMatchObject({ type: 'completed' });
+    });
+
+    it('remembers at most ten thousand cancellations', async () => {
+      const { worker, results } = setup();
+
+      await worker.handleCancellation(cancellation);
+      for (let count = 0; count < 10_000; count += 1) {
+        await worker.handleCancellation({
+          ...cancellation,
+          jobId: randomUUID(),
+        });
+      }
       await worker.handleJob(job);
 
       expect(results()[1]).toMatchObject({ type: 'completed' });

@@ -33,6 +33,7 @@ import { SubmissionHistoryService } from '../submissions/submission-history.serv
 import { SubmissionsService } from '../submissions/submissions.service';
 import { inviteCodeMatches } from './contest-invites';
 import { NOT_COUNTED } from './contest-scoring';
+import { COMPETING } from './contest-transitions';
 import { displayProfile, type Learner } from './contest-learner';
 import {
   clockStart,
@@ -50,10 +51,6 @@ const OPEN_FOR_REGISTRATION = [
 const ELIGIBLE_ENROLLMENTS = [
   EnrollmentStatus.ACTIVE,
   EnrollmentStatus.COMPLETED,
-];
-const COMPETING = [
-  ContestParticipantStatus.REGISTERED,
-  ContestParticipantStatus.ACTIVE,
 ];
 
 @Injectable()

@@ -192,6 +192,34 @@ describe('assessmentFeedback', () => {
     }
   });
 
+  it('shows nulls for a test missing from the snapshot and the runs', () => {
+    const [orphan] = assessmentFeedback({
+      result: result({ testCaseResults: [testResult('gone')] }),
+      testCases,
+      runs,
+      visibility: FeedbackVisibility.DETAILED,
+    }).testCases!;
+
+    expect(orphan).toMatchObject({
+      title: null,
+      input: null,
+      invocation: null,
+      expected: null,
+      stderr: null,
+    });
+  });
+
+  it('lists no test cases when none were recorded', () => {
+    const summary = assessmentFeedback({
+      result: result({ testCaseResults: undefined }),
+      testCases,
+      runs: [],
+      visibility: FeedbackVisibility.SUMMARY,
+    });
+
+    expect(summary).toMatchObject({ testCases: [], compileOutput: null });
+  });
+
   it('shows the call and expected value of a visible function test', () => {
     const [visible] = assessmentFeedback({
       result: result({
