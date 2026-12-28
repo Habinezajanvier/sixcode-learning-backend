@@ -7,6 +7,8 @@ export interface ExecutionJobSettings {
   retryBaseDelayMs: number;
   maxLeaseMs: number;
   sweepBatchSize: number;
+  outputRetentionMs: number;
+  purgeBatchSize: number;
 }
 
 function positiveInt(value: unknown, fallback: number) {
@@ -26,5 +28,9 @@ export function loadExecutionJobSettings(
     maxLeaseMs:
       positiveInt(config.get('EXECUTION_MAX_LEASE_SECONDS'), 7200) * 1000,
     sweepBatchSize: positiveInt(config.get('EXECUTION_SWEEP_BATCH_SIZE'), 50),
+    outputRetentionMs:
+      positiveInt(config.get('EXECUTION_OUTPUT_RETENTION_DAYS'), 30) *
+      86_400_000,
+    purgeBatchSize: positiveInt(config.get('EXECUTION_PURGE_BATCH_SIZE'), 500),
   };
 }

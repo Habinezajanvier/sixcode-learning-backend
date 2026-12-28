@@ -90,6 +90,21 @@ export class RabbitMqService implements MessageBus, OnApplicationShutdown {
     await this.consume(queue, handler);
   }
 
+  async checkDeadLetters() {
+    const waiting: Record<string, number> = {};
+    for (const queue of this.queues) {
+      const { messageCount } = await this.channel.checkQueue(
+        deadLetterQueue(queue),
+      );
+      if (messageCount) waiting[deadLetterQueue(queue)] = messageCount;
+    }
+
+    if (Object.keys(waiting).length) {
+      logger.warn('Messages are waiting in dead-letter queues', waiting);
+    }
+    return waiting;
+  }
+
   waitForConnect() {
     return this.channel.waitForConnect();
   }

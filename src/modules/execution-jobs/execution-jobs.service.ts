@@ -29,7 +29,10 @@ import {
   QUEUES,
 } from '../execution/execution-messages';
 import { MESSAGE_BUS, type MessageBus } from '../messaging/message-bus';
-import { transitionSubmission } from '../submissions/submission-lifecycle';
+import {
+  COMPLETED_STATUSES,
+  transitionSubmission,
+} from '../submissions/submission-lifecycle';
 import {
   EXECUTION_JOB_SETTINGS,
   type ExecutionJobSettings,
@@ -49,6 +52,30 @@ interface Applied {
 }
 
 const NOTHING: Applied = { cleanup: null, executedSubmissionId: null };
+
+const MAX_PURGE_BATCHES = 20;
+
+const PURGE_OUTPUT = `
+  WITH due AS (
+    SELECT job.id
+    FROM execution_jobs job
+    JOIN submissions submission ON submission.id = job.submission_id
+    WHERE job.status = $1
+      AND job.output_purged_at IS NULL
+      AND job.completed_at < $2
+      AND submission.status = ANY($3)
+    ORDER BY job.completed_at
+    LIMIT $4
+    FOR UPDATE OF job SKIP LOCKED
+  ), runs AS (
+    UPDATE execution_runs
+    SET stdout = NULL, stderr = NULL, compile_output = NULL, error_details = NULL
+    WHERE execution_job_id IN (SELECT id FROM due)
+  )
+  UPDATE execution_jobs
+  SET output_purged_at = now()
+  WHERE id IN (SELECT id FROM due)
+  RETURNING id`;
 
 @Injectable()
 export class ExecutionJobsService {
@@ -240,6 +267,28 @@ export class ExecutionJobsService {
     }
 
     return { timedOut: expired.length, dispatched };
+  }
+
+  async purgeOutput(now = new Date()) {
+    const before = new Date(now.getTime() - this.settings.outputRetentionMs);
+    let purged = 0;
+
+    for (let batch = 0; batch < MAX_PURGE_BATCHES; batch++) {
+      const [rows] = await this.jobRepo.query<[unknown[], number]>(
+        PURGE_OUTPUT,
+        [
+          ExecutionJobStatus.SUCCEEDED,
+          before,
+          COMPLETED_STATUSES,
+          this.settings.purgeBatchSize,
+        ],
+      );
+      purged += rows.length;
+      if (rows.length < this.settings.purgeBatchSize) break;
+    }
+
+    if (purged) logger.info('Purged old execution output', { jobs: purged });
+    return purged;
   }
 
   private async apply(
