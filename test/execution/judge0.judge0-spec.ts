@@ -12,6 +12,7 @@ import {
   withFunctionHarness,
 } from '@/modules/assessment/function-harness';
 import { buildExecutionRequest } from '@/modules/execution/execution-request';
+import { ProviderErrorKind } from '@/modules/execution/execution-provider.error';
 import { Judge0Adapter } from '@/modules/execution/judge0/judge0.adapter';
 import { Judge0Client } from '@/modules/execution/judge0/judge0.client';
 import { loadJudge0Settings } from '@/modules/execution/judge0/judge0.config';
@@ -77,6 +78,69 @@ describe('Judge0 (live)', () => {
     ).resolves.toMatchObject({
       status: ExecutionRunStatus.TIME_LIMIT_EXCEEDED,
     });
+  });
+
+  it('reports a program that runs out of memory as a runtime error', async () => {
+    const result = await run(
+      python('data = bytearray(400 * 1024 * 1024)\nprint(len(data))'),
+      { memoryLimit: 64 },
+    );
+
+    expect(result.status).toBe(ExecutionRunStatus.RUNTIME_ERROR);
+    expect(result.stdout ?? '').not.toContain(String(400 * 1024 * 1024));
+  });
+
+  it('truncates output past the configured size', async () => {
+    const result = await run(python('print("x" * 5000)'), {
+      maxOutputSize: 100,
+    });
+
+    expect(result).toMatchObject({
+      status: ExecutionRunStatus.OUTPUT_LIMIT_EXCEEDED,
+      outputTruncated: true,
+    });
+    expect(result.stdout).toHaveLength(100);
+  });
+
+  it('deletes a finished submission from Judge0', async () => {
+    const admin = new Judge0Adapter(
+      new Judge0Client(
+        loadJudge0Settings(
+          new ConfigService({
+            JUDGE0_URL: process.env.JUDGE0_URL,
+            JUDGE0_AUTH_HEADER: process.env.JUDGE0_AUTH_HEADER,
+            JUDGE0_AUTH_TOKEN:
+              process.env.JUDGE0_AUTH_TOKEN ?? 'judge0-dev-token',
+            JUDGE0_AUTHZ_TOKEN:
+              process.env.JUDGE0_AUTHZ_TOKEN ?? 'judge0-dev-admin-token',
+          }),
+        ),
+      ),
+      settings.languageCacheMs,
+    );
+    const { handle } = await runExecution(
+      admin,
+      buildExecutionRequest(
+        'live',
+        executionSettings({ memoryLimit: 500 }),
+        python('print(1)'),
+        null,
+      ),
+      { deadlineMs: 120_000, pollIntervalMs: 1000 },
+    );
+
+    await admin.discard!(handle);
+
+    const deadline = Date.now() + 60_000;
+    let gone: unknown = null;
+    while (!gone && Date.now() < deadline) {
+      gone = await admin.status(handle).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      if (!gone) await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    expect(gone).toMatchObject({ kind: ProviderErrorKind.NOT_FOUND });
   });
 
   it('compiles C++ and reports compiler errors', async () => {

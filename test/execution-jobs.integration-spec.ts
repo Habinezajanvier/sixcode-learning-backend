@@ -4,6 +4,7 @@ import { DataSource } from 'typeorm';
 import {
   CompilationStatus,
   ExecutionFailureReason,
+  ExecutionJobStatus,
   ExecutionRunStatus,
 } from '@/common/constants.common';
 import {
@@ -320,6 +321,29 @@ describe('execution jobs', () => {
       await completed(job, ['tok-9']);
 
       expect((await submission(submissionId)).status).toBe('executed');
+      const finished = await db
+        .getRepository(ExecutionJobEntity)
+        .findOneByOrFail({ id: job.id });
+      expect(finished.startedAt).toBeInstanceOf(Date);
+      expect(finished.status).toBe(ExecutionJobStatus.SUCCEEDED);
+    });
+
+    it('ignores a start message that arrives after the result', async () => {
+      const { job } = await submit();
+      await completed(job, ['tok-10']);
+      const finished = await db
+        .getRepository(ExecutionJobEntity)
+        .findOneByOrFail({ id: job.id });
+
+      await started(job);
+
+      await expect(
+        db.getRepository(ExecutionJobEntity).findOneByOrFail({ id: job.id }),
+      ).resolves.toMatchObject({
+        status: ExecutionJobStatus.SUCCEEDED,
+        startedAt: finished.startedAt,
+        leaseExpiresAt: null,
+      });
     });
 
     it('still saves the result when the cleanup request cannot be sent', async () => {
@@ -421,6 +445,27 @@ describe('execution jobs', () => {
         failureReason: 'infrastructure_timeout',
       });
       expect(second).toMatchObject({ status: 'queued', attempt: 2 });
+      expect((await submission(submissionId)).status).toBe('queued');
+    });
+
+    it('times out a silent job once when several instances sweep at the same time', async () => {
+      const { submissionId, job } = await submit();
+      await started(job, 1000);
+      const later = new Date(Date.now() + 2000);
+
+      await Promise.all([
+        jobs.sweep(later),
+        jobs.sweep(later),
+        jobs.sweep(later),
+      ]);
+
+      const attempts = await jobsOf(submissionId);
+      expect(
+        attempts.map((attempt) => [attempt.attempt, attempt.status]),
+      ).toEqual([
+        [1, 'timed_out'],
+        [2, 'queued'],
+      ]);
       expect((await submission(submissionId)).status).toBe('queued');
     });
 

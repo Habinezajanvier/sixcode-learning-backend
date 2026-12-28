@@ -437,6 +437,31 @@ describe('submission lifecycle', () => {
     });
   });
 
+  describe('overlapping sweeps', () => {
+    it('assesses a stale submission once when several instances sweep at the same time', async () => {
+      const exerciseId = await exercise(ids.automatic);
+      const { id } = await submit(exerciseId);
+      await jobs.handleResult(await completion(id));
+      await db.query(
+        `UPDATE submissions SET updated_at = now() - interval '5 minutes' WHERE id = $1`,
+        [id],
+      );
+
+      await Promise.all([
+        lifecycle.sweep(),
+        lifecycle.sweep(),
+        lifecycle.sweep(),
+      ]);
+
+      await expect(submission(id)).resolves.toMatchObject({
+        status: SubmissionStatus.ACCEPTED,
+      });
+      await expect(
+        db.getRepository(AssessmentResultEntity).countBy({ submissionId: id }),
+      ).resolves.toBe(1);
+    });
+  });
+
   describe('cancellation', () => {
     it('still cancels when the cancellation cannot be announced', async () => {
       const exerciseId = await exercise(ids.automatic);

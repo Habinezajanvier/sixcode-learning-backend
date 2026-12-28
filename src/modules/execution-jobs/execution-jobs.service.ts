@@ -323,6 +323,7 @@ export class ExecutionJobsService {
 
     await manager.update(ExecutionJobEntity, job.id, {
       status: ExecutionJobStatus.SUCCEEDED,
+      startedAt: () => 'COALESCE("started_at", now())',
       completedAt: () => 'now()',
       leaseExpiresAt: null,
       timeBudgetExhausted,
