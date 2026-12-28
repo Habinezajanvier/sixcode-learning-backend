@@ -46,6 +46,11 @@ export class ExercisesController {
     return this.exercisesService.findAll(query, user);
   }
 
+  @Get('languages')
+  findLanguages(@CurrentUser() user: AuthUser) {
+    return this.exercisesService.findLanguages(user);
+  }
+
   @Get(':id')
   findOne(
     @Param('id', ParseUUIDPipe) id: string,
