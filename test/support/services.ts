@@ -44,6 +44,7 @@ import { ReviewsService } from '@/modules/grading/reviews.service';
 import { SubmissionLifecycleService } from '@/modules/submission-lifecycle/submission-lifecycle.service';
 import { ProgressService } from '@/modules/progress/progress.service';
 import { SubmissionHistoryService } from '@/modules/submissions/submission-history.service';
+import type { SubmissionSettings } from '@/modules/submissions/submissions.config';
 import { SubmissionsService } from '@/modules/submissions/submissions.service';
 
 export function assessmentProfilesService(db: DataSource) {
@@ -83,6 +84,7 @@ export function executionJobsService(
 export function submissionsService(
   db: DataSource,
   bus: MessageBus = new InMemoryMessageBus(),
+  settings: Partial<SubmissionSettings> = {},
 ) {
   return new SubmissionsService(
     db.getRepository(SubmissionEntity),
@@ -91,6 +93,7 @@ export function submissionsService(
     assessmentProfilesService(db),
     executionJobsService(db, bus),
     submissionHistoryService(db),
+    { maxActivePerLearner: 100, ...settings },
   );
 }
 

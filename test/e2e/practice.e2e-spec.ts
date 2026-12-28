@@ -137,6 +137,28 @@ describe('practice submissions (end to end)', () => {
     }
   });
 
+  it('asks a learner to wait while too many of their submissions are running', async () => {
+    const send = () =>
+      stack.as('cy').post('/submissions', {
+        exerciseId: ids.exercise,
+        sourceSnapshot: SLOW,
+      });
+    const running: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      running.push(data<Submission>(await send().expect(201)).id);
+    }
+
+    const refused = await send().expect(429);
+    expect(JSON.stringify(refused.body)).toContain('Wait for one to finish');
+
+    await stack.as('cy').post(`/submissions/${running[0]}/cancel`).expect(200);
+    running[0] = data<Submission>(await send().expect(201)).id;
+
+    for (const id of running) {
+      await stack.as('cy').post(`/submissions/${id}/cancel`).expect(200);
+    }
+  });
+
   it('holds a reviewed exercise until an academy reviewer grades it', async () => {
     const { id } = await submit(ids.reviewed);
     await settled(id, 'awaiting_review');

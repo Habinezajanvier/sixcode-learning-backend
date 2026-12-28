@@ -116,6 +116,7 @@ export class ExecutionJobsService {
 
       if (
         !job ||
+        job.correlationId !== message.correlationId ||
         job.attempt !== message.attempt ||
         !ACTIVE_JOB_STATUSES.includes(job.status)
       ) {

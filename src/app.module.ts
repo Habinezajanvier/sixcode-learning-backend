@@ -1,10 +1,12 @@
 import { Module } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { HttpExceptionFilter } from './common/http-exception.filter';
+import { loadRateLimits } from './common/rate-limit.config';
 import { ResponseInterceptor } from './common/response.interceptor';
 import dbConnection, { DbConnection } from './database';
 import { AuthGuard } from './guards/auth.guard';
@@ -31,6 +33,10 @@ import { SubmissionsModule } from './modules/submissions/submissions.module';
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     ScheduleModule.forRoot(),
+    ThrottlerModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: loadRateLimits,
+    }),
     TypeOrmModule.forRootAsync({
       useFactory: () => dbConnection.options,
       dataSourceFactory: async () => {

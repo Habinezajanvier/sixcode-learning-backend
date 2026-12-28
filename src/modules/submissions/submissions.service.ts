@@ -1,11 +1,14 @@
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
+  HttpStatus,
+  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 
 import {
   AssessmentType,
@@ -45,6 +48,18 @@ import {
   type SubmissionOutcome,
   transitionSubmission,
 } from './submission-lifecycle';
+import {
+  SUBMISSION_SETTINGS,
+  type SubmissionSettings,
+} from './submissions.config';
+
+const ACTIVE_SUBMISSION_STATUSES = [
+  SubmissionStatus.PENDING,
+  SubmissionStatus.QUEUED,
+  SubmissionStatus.RUNNING,
+];
+
+const LOCK_LEARNER_SUBMISSIONS = `SELECT pg_advisory_xact_lock(hashtextextended('submissions:' || $1, 0))`;
 
 export interface SubmitOptions {
   context: SubmissionContext;
@@ -75,6 +90,9 @@ export class SubmissionsService {
     private readonly executionJobs: ExecutionJobsService,
 
     private readonly history: SubmissionHistoryService,
+
+    @Inject(SUBMISSION_SETTINGS)
+    private readonly settings: SubmissionSettings,
   ) {}
 
   async create(
@@ -223,6 +241,8 @@ export class SubmissionsService {
 
     if (problems.length) throw new BadRequestException(problems);
 
+    await this.reserveSlot(manager, learnerReference);
+
     const attemptNumber = await this.progressService.recordExerciseAttempt(
       manager,
       learnerReference,
@@ -290,6 +310,20 @@ export class SubmissionsService {
     outcome: SubmissionOutcome = {},
   ) {
     return transitionSubmission(manager, id, status, outcome);
+  }
+
+  private async reserveSlot(manager: EntityManager, learnerReference: string) {
+    await manager.query(LOCK_LEARNER_SUBMISSIONS, [learnerReference]);
+
+    const active = await manager.count(SubmissionEntity, {
+      where: { learnerReference, status: In(ACTIVE_SUBMISSION_STATUSES) },
+    });
+    if (active >= this.settings.maxActivePerLearner) {
+      throw new HttpException(
+        `You already have ${active} submissions running. Wait for one to finish before submitting again`,
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
   }
 
   private async languageProfileId(
