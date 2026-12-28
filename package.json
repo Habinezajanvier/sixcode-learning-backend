@@ -19,6 +19,7 @@
     "test:cov": "NODE_OPTIONS=--experimental-vm-modules jest --coverage",
     "test:judge0": "NODE_ENV=test NODE_OPTIONS=--experimental-vm-modules jest --config test/jest-judge0.json --runInBand",
     "test:integration": "NODE_ENV=test NODE_OPTIONS=--experimental-vm-modules jest --config test/jest-integration.json --runInBand",
+    "test:e2e": "NODE_ENV=test NODE_OPTIONS=--experimental-vm-modules jest --config test/jest-e2e.json --runInBand",
     "db:create": "ts-node -r tsconfig-paths/register src/database/create.ts",
     "migration:create": "typeorm migration:create ./src/database/migrations/migration",
     "migration:generate": "ts-node -r tsconfig-paths/register ./node_modules/typeorm/cli.js migration:generate -d ./src/database/index.ts ./src/database/migrations/migration",

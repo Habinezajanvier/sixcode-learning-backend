@@ -82,12 +82,13 @@ describe('Judge0 (live)', () => {
 
   it('reports a program that runs out of memory as a runtime error', async () => {
     const result = await run(
-      python('data = bytearray(400 * 1024 * 1024)\nprint(len(data))'),
-      { memoryLimit: 64 },
+      python('data = bytearray(1536 * 1024 * 1024)\nprint(len(data))'),
+      { memoryLimit: 500 },
     );
 
     expect(result.status).toBe(ExecutionRunStatus.RUNTIME_ERROR);
-    expect(result.stdout ?? '').not.toContain(String(400 * 1024 * 1024));
+    expect(result.stderr).toContain('MemoryError');
+    expect(result.stdout ?? '').not.toContain(String(1536 * 1024 * 1024));
   });
 
   it('truncates output past the configured size', async () => {
