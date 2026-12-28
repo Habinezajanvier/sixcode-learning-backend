@@ -15,11 +15,19 @@ function positiveInt(value: unknown, fallback: number) {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+function brokerUrl(config: ConfigService) {
+  const url = config.get<string>('RABBITMQ_URL');
+  if (url) return url;
+  if (config.get('NODE_ENV') === 'production') {
+    throw new Error('RABBITMQ_URL must be set in production');
+  }
+
+  return 'amqp://sixcode:sixcode@localhost:5672';
+}
+
 export function loadRabbitMqSettings(config: ConfigService): RabbitMqSettings {
   return {
-    url:
-      config.get<string>('RABBITMQ_URL') ||
-      'amqp://sixcode:sixcode@localhost:5672',
+    url: brokerUrl(config),
     prefetch: positiveInt(config.get('RABBITMQ_PREFETCH'), 4),
     deliveryLimit: positiveInt(config.get('RABBITMQ_DELIVERY_LIMIT'), 5),
     publishTimeoutMs: positiveInt(

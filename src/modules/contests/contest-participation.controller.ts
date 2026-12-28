@@ -13,6 +13,7 @@ import {
 import { ApiHeader, ApiTags } from '@nestjs/swagger';
 
 import { IdempotencyKey } from '@/common/decorators/idempotency-key.decorator';
+import { RateLimit } from '@/common/decorators/rate-limit.decorator';
 import { CurrentUser } from '@/common/decorators/user.decorator';
 import type { AuthUser } from '@/types/auth';
 import { ContestParticipationService } from './contest-participation.service';
@@ -28,6 +29,7 @@ export class ContestParticipationController {
   ) {}
 
   @Post('registration')
+  @RateLimit('registration')
   register(
     @CurrentUser() learner: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
@@ -54,6 +56,7 @@ export class ContestParticipationController {
   }
 
   @Post('submissions')
+  @RateLimit('submissions')
   @ApiHeader({
     name: 'Idempotency-Key',
     required: false,

@@ -1,4 +1,9 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  HttpException,
+  HttpStatus,
+} from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
 import { SubmissionStatus } from '@/common/constants.common';
@@ -156,6 +161,65 @@ describe('submissions', () => {
       expect(
         created.map((entry) => entry.attemptNumber).sort((a, b) => a - b),
       ).toEqual([1, 2, 3, 4, 5, 6]);
+    });
+
+    describe('with a limit on running submissions', () => {
+      let limited: SubmissionsService;
+      const submitLimited = (learner: string, idempotencyKey?: string) =>
+        limited.create(
+          learner,
+          { exerciseId: ids.exercise, sourceSnapshot: source },
+          idempotencyKey,
+        );
+      const refusal = (attempt: Promise<unknown>) =>
+        attempt.then(
+          () => null,
+          (error: HttpException) => error.getStatus(),
+        );
+
+      beforeAll(() => {
+        limited = submissionsService(db, new InMemoryMessageBus(), {
+          maxActivePerLearner: 2,
+        });
+      });
+
+      it('refuses a submission past the limit without using up an attempt', async () => {
+        await submitLimited('capped');
+        const second = await submitLimited('capped');
+
+        expect(await refusal(submitLimited('capped'))).toBe(
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+
+        await transition(second.id, SubmissionStatus.CANCELLED);
+        const third = await submitLimited('capped');
+
+        expect(third.attemptNumber).toBe(3);
+      });
+
+      it('counts each learner separately', async () => {
+        await submitLimited('first');
+        await submitLimited('first');
+
+        await expect(submitLimited('second')).resolves.toBeDefined();
+      });
+
+      it('still replays a submission it already accepted', async () => {
+        const original = await submitLimited('replaying', 'replay-key');
+        await submitLimited('replaying');
+
+        const replay = await submitLimited('replaying', 'replay-key');
+
+        expect(replay.id).toBe(original.id);
+      });
+
+      it('admits only as many concurrent submissions as the limit', async () => {
+        const outcomes = await Promise.all(
+          Array.from({ length: 5 }, () => refusal(submitLimited('rushing'))),
+        );
+
+        expect(outcomes.sort()).toEqual([429, 429, 429, null, null]);
+      });
     });
 
     it('rejects an exercise without a language to run in', async () => {

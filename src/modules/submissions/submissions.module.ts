@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { ExerciseEntity } from '@/database/models/exercises.models';
@@ -9,6 +10,10 @@ import { ExecutionJobsModule } from '../execution-jobs/execution-jobs.module';
 import { ProgressModule } from '../progress/progress.module';
 import { AcademySubmissionsController } from './academy-submissions.controller';
 import { SubmissionHistoryService } from './submission-history.service';
+import {
+  loadSubmissionSettings,
+  SUBMISSION_SETTINGS,
+} from './submissions.config';
 import { SubmissionsController } from './submissions.controller';
 import { SubmissionsService } from './submissions.service';
 
@@ -21,7 +26,15 @@ import { SubmissionsService } from './submissions.service';
     ExecutionJobsModule,
   ],
   controllers: [SubmissionsController, AcademySubmissionsController],
-  providers: [SubmissionsService, SubmissionHistoryService],
+  providers: [
+    {
+      provide: SUBMISSION_SETTINGS,
+      inject: [ConfigService],
+      useFactory: loadSubmissionSettings,
+    },
+    SubmissionsService,
+    SubmissionHistoryService,
+  ],
   exports: [SubmissionsService, SubmissionHistoryService],
 })
 export class SubmissionsModule {}

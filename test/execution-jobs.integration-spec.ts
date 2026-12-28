@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { randomUUID } from 'crypto';
 import { DataSource } from 'typeorm';
 
 import {
@@ -368,6 +369,27 @@ describe('execution jobs', () => {
           .countBy({ executionJobId: job.id }),
       ).toBe(0);
       expect((await submission(submissionId)).status).toBe('queued');
+    });
+
+    it('ignores a result that does not carry the job correlation id', async () => {
+      const { submissionId, job } = await submit();
+      await started(job);
+
+      expect(
+        await completed({ ...job, correlationId: randomUUID() }),
+      ).toBeNull();
+
+      expect(
+        await db
+          .getRepository(ExecutionRunEntity)
+          .countBy({ executionJobId: job.id }),
+      ).toBe(0);
+      expect(
+        await db
+          .getRepository(ExecutionJobEntity)
+          .findOneByOrFail({ id: job.id }),
+      ).toMatchObject({ status: 'running' });
+      expect((await submission(submissionId)).status).toBe('running');
     });
   });
 

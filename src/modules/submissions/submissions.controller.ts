@@ -12,6 +12,7 @@ import {
 import { ApiHeader, ApiTags } from '@nestjs/swagger';
 
 import { IdempotencyKey } from '@/common/decorators/idempotency-key.decorator';
+import { RateLimit } from '@/common/decorators/rate-limit.decorator';
 import { CurrentUser } from '@/common/decorators/user.decorator';
 import { CreateSubmissionDto } from './dto/create-submission.dto';
 import { GetSubmissionsDto } from './dto/get-submissions.dto';
@@ -27,6 +28,7 @@ export class SubmissionsController {
   ) {}
 
   @Post()
+  @RateLimit('submissions')
   @ApiHeader({
     name: 'Idempotency-Key',
     required: false,
