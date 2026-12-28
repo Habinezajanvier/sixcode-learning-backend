@@ -301,6 +301,21 @@ describe('contest lifecycle', () => {
       ]);
     });
 
+    it('records each step once when several instances advance at the same time', async () => {
+      const id = await published({ startAt: minutes(-5) });
+
+      await Promise.all(
+        Array.from({ length: 4 }, () => contests.advance(minutes(180))),
+      );
+
+      await expect(status(id)).resolves.toBe(ContestStatus.FINALIZED);
+      expect((await events(id)).map(({ eventType }) => eventType)).toEqual([
+        ContestEventType.CONTEST_PUBLISHED,
+        ContestEventType.STATUS_CHANGED,
+        ContestEventType.RESULTS_FINALIZED,
+      ]);
+    });
+
     it('leaves drafts and cancelled contests alone', async () => {
       const drafted = await draft({
         startAt: minutes(-60),
