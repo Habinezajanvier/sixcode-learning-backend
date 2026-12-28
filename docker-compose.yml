@@ -2,6 +2,7 @@ services:
   db:
     image: postgres:18-alpine
     restart: unless-stopped
+    profiles: [api]
     environment:
       POSTGRES_USER: ${DB_USER_DEV:-postgres}
       POSTGRES_PASSWORD: ${DB_PASS_DEV:-postgres}
@@ -36,7 +37,7 @@ services:
   # Applies pending migrations, then exits. The api starts only once it succeeds.
   migrate:
     build: .
-    # profiles: [api]
+    profiles: [api]
     env_file: .env
     environment: &db-env
       DB_HOST_DEV: db
@@ -49,7 +50,7 @@ services:
 
   api:
     build: .
-    # profiles: [api]
+    profiles: [api]
     env_file: .env
     environment:
       <<: *db-env

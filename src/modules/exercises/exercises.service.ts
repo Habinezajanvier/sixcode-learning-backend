@@ -4,9 +4,10 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, Repository } from 'typeorm';
+import { EntityManager, In, Repository, SelectQueryBuilder } from 'typeorm';
 
 import {
+  ExerciseProgressStatus,
   ExerciseVisibility,
   Permission,
   PublicationStatus,
@@ -21,7 +22,8 @@ import {
   ExerciseLanguageEntity,
 } from '@/database/models/exercises.models';
 import { LessonEntity } from '@/database/models/lessons.models';
-import { paginate } from '@/helpers/pagination.helper';
+import { ExerciseProgressEntity } from '@/database/models/progress.models';
+import { PaginatedResult, paginate } from '@/helpers/pagination.helper';
 import { hasPermission } from '@/helpers/permission.helper';
 import { findOneOrFail } from '@/helpers/repository.helper';
 import type { AuthUser } from '@/types/auth';
@@ -40,7 +42,11 @@ import {
   CreateExerciseLanguageDto,
   UpdateExerciseLanguageDto,
 } from './dto/exercise-language.dto';
-import { GetExercisesDto } from './dto/get-exercises.dto';
+import {
+  ExerciseProgressFilter,
+  ExerciseSort,
+  GetExercisesDto,
+} from './dto/get-exercises.dto';
 import { UpdateExerciseDto } from './dto/update-exercise.dto';
 
 const LEARNER_VISIBLE =
@@ -48,6 +54,23 @@ const LEARNER_VISIBLE =
 const LEARNER_VISIBLE_PARAMS = {
   visibleStatus: PublicationStatus.PUBLISHED,
   visibleTo: ExerciseVisibility.PUBLIC,
+};
+
+export interface ExerciseLanguageSummary {
+  id: string;
+  executionProfileId: string;
+  isDefault: boolean;
+  language: string;
+  languageVersion: string | null;
+}
+
+export type ExerciseListItem = Omit<ExerciseEntity, 'languages'> & {
+  languages: ExerciseLanguageSummary[];
+  progress: {
+    status: ExerciseProgressStatus;
+    attempts: number;
+    bestScore: number | null;
+  } | null;
 };
 
 @Injectable()
@@ -81,13 +104,40 @@ export class ExercisesService {
     return this.exerciseRepo.save(exercise);
   }
 
-  findAll(query: GetExercisesDto, user: AuthUser) {
-    const qb = this.exerciseRepo.createQueryBuilder('exercise');
+  async findAll(
+    query: GetExercisesDto,
+    user: AuthUser,
+  ): Promise<PaginatedResult<ExerciseListItem>> {
+    const qb = this.exerciseRepo
+      .createQueryBuilder('exercise')
+      .innerJoin('exercise.module', 'module')
+      .innerJoin('module.course', 'course')
+      .innerJoin('course.learningPath', 'learningPath')
+      .addSelect([
+        'module.id',
+        'module.title',
+        'module.position',
+        'module.courseId',
+        'course.id',
+        'course.title',
+        'course.position',
+        'course.learningPathId',
+        'learningPath.id',
+        'learningPath.title',
+      ]);
 
     if (!hasPermission(user, Permission.ACADEMY)) {
       qb.andWhere(LEARNER_VISIBLE, LEARNER_VISIBLE_PARAMS);
     }
 
+    if (query.learningPathId) {
+      qb.andWhere('course.learningPathId = :learningPathId', {
+        learningPathId: query.learningPathId,
+      });
+    }
+    if (query.courseId) {
+      qb.andWhere('module.courseId = :courseId', { courseId: query.courseId });
+    }
     if (query.moduleId) {
       qb.andWhere('exercise.moduleId = :moduleId', {
         moduleId: query.moduleId,
@@ -121,8 +171,52 @@ export class ExercisesService {
         search: `%${query.search}%`,
       });
     }
+    if (query.language?.length) {
+      qb.andWhere(
+        `EXISTS (
+          SELECT 1 FROM exercise_languages el
+          JOIN execution_profiles ep ON ep.id = el.execution_profile_id
+          WHERE el.exercise_id = exercise.id AND lower(ep.language) IN (:...languages)
+        )`,
+        { languages: query.language },
+      );
+    }
+    if (query.progress) {
+      this.filterByProgress(qb, query.progress, user.id);
+    }
+    if (query.sort === ExerciseSort.CURRICULUM) {
+      qb.orderBy('learningPath.title', 'ASC')
+        .addOrderBy('learningPath.id', 'ASC')
+        .addOrderBy('course.position', 'ASC')
+        .addOrderBy('course.id', 'ASC')
+        .addOrderBy('module.position', 'ASC')
+        .addOrderBy('module.id', 'ASC')
+        .addOrderBy('exercise.position', 'ASC')
+        .addOrderBy('exercise.createdAt', 'ASC')
+        .addOrderBy('exercise.id', 'ASC');
+    }
 
-    return paginate(qb, query);
+    const page = await paginate(qb, query);
+
+    return { ...page, items: await this.withSummaries(page.items, user.id) };
+  }
+
+  /** Distinct languages across the exercises the caller can see. */
+  async findLanguages(user: AuthUser) {
+    const qb = this.languageRepo
+      .createQueryBuilder('language')
+      .innerJoin('language.executionProfile', 'profile')
+      .innerJoin('language.exercise', 'exercise')
+      .select('lower(profile.language)', 'language')
+      .addSelect('COUNT(DISTINCT exercise.id)::int', 'exerciseCount')
+      .groupBy('lower(profile.language)')
+      .orderBy('lower(profile.language)', 'ASC');
+
+    if (!hasPermission(user, Permission.ACADEMY)) {
+      qb.where(LEARNER_VISIBLE, LEARNER_VISIBLE_PARAMS);
+    }
+
+    return qb.getRawMany<{ language: string; exerciseCount: number }>();
   }
 
   async findOne(id: string, user: AuthUser) {
@@ -335,6 +429,84 @@ export class ExercisesService {
       { where: { id, exerciseId } },
       'Exercise file',
     );
+  }
+
+  private filterByProgress(
+    qb: SelectQueryBuilder<ExerciseEntity>,
+    progress: ExerciseProgressFilter,
+    learnerReference: string,
+  ) {
+    const own = `SELECT 1 FROM exercise_progress xp
+      WHERE xp.exercise_id = exercise.id
+        AND xp.learner_reference = :learnerReference`;
+
+    if (progress === ExerciseProgressFilter.NOT_STARTED) {
+      qb.andWhere(`NOT EXISTS (${own})`, { learnerReference });
+      return;
+    }
+
+    qb.andWhere(`EXISTS (${own} AND xp.status = :progressStatus)`, {
+      learnerReference,
+      progressStatus:
+        progress === ExerciseProgressFilter.PASSED
+          ? ExerciseProgressStatus.PASSED
+          : ExerciseProgressStatus.ATTEMPTED,
+    });
+  }
+
+  /** Adds each exercise's languages and the learner's own progress, two queries per page. */
+  private async withSummaries(
+    exercises: ExerciseEntity[],
+    learnerReference: string,
+  ): Promise<ExerciseListItem[]> {
+    if (!exercises.length) return [];
+
+    const exerciseIds = exercises.map((exercise) => exercise.id);
+    const [languages, progress] = await Promise.all([
+      this.languageRepo
+        .createQueryBuilder('language')
+        .innerJoin('language.executionProfile', 'profile')
+        .select([
+          'language.id AS "id"',
+          'language.exerciseId AS "exerciseId"',
+          'language.executionProfileId AS "executionProfileId"',
+          'language.isDefault AS "isDefault"',
+          'profile.language AS "language"',
+          'profile.languageVersion AS "languageVersion"',
+        ])
+        .where('language.exerciseId IN (:...exerciseIds)', { exerciseIds })
+        .orderBy('language.position', 'ASC')
+        .addOrderBy('language.createdAt', 'ASC')
+        .getRawMany<ExerciseLanguageSummary & { exerciseId: string }>(),
+      this.exerciseRepo.manager.find(ExerciseProgressEntity, {
+        where: { learnerReference, exerciseId: In(exerciseIds) },
+      }),
+    ]);
+
+    const languagesByExercise = new Map<string, ExerciseLanguageSummary[]>();
+    for (const { exerciseId, ...language } of languages) {
+      const list = languagesByExercise.get(exerciseId) ?? [];
+      list.push(language);
+      languagesByExercise.set(exerciseId, list);
+    }
+    const progressByExercise = new Map(
+      progress.map((row) => [row.exerciseId, row]),
+    );
+
+    return exercises.map((exercise) => {
+      const row = progressByExercise.get(exercise.id);
+
+      return Object.assign(exercise, {
+        languages: languagesByExercise.get(exercise.id) ?? [],
+        progress: row
+          ? {
+              status: row.status,
+              attempts: row.attempts,
+              bestScore: row.bestScore,
+            }
+          : null,
+      });
+    });
   }
 
   private withLockedExercise<T>(
