@@ -174,6 +174,9 @@ export class ExecutionProfileEntity extends BaseModel {
   unique: true,
   where: `"status" IN ('queued', 'running')`,
 })
+@Index(['completedAt'], {
+  where: `"status" = 'succeeded' AND "output_purged_at" IS NULL`,
+})
 @Check(enumCheck('status', ExecutionJobStatus))
 @Check(enumCheck('failure_reason', ExecutionFailureReason))
 @Check('"attempt" >= 0')
@@ -242,6 +245,9 @@ export class ExecutionJobEntity extends BaseModel {
 
   @Column({ name: 'error_message', type: 'text', nullable: true })
   errorMessage: string | null;
+
+  @Column({ name: 'output_purged_at', type: 'timestamptz', nullable: true })
+  outputPurgedAt: Date | null;
 
   @OneToMany(() => ExecutionRunEntity, (run) => run.executionJob)
   runs: ExecutionRunEntity[];

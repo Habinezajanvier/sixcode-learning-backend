@@ -512,4 +512,120 @@ describe('execution jobs', () => {
       );
     });
   });
+
+  describe('purging old output', () => {
+    const DAY_MS = 86_400_000;
+
+    const finished = async (
+      status: string,
+      completedDaysAgo: number,
+      learner = 'purged',
+    ) => {
+      const { submissionId, job } = await submit(learner);
+      await started(job);
+      await completed(job);
+      await db.query(`UPDATE submissions SET status = $2 WHERE id = $1`, [
+        submissionId,
+        status,
+      ]);
+      await db.query(
+        `UPDATE execution_jobs SET completed_at = now() - make_interval(days => $2) WHERE id = $1`,
+        [job.id, completedDaysAgo],
+      );
+      return job.id;
+    };
+
+    const runsOf = (jobId: string) =>
+      db.getRepository(ExecutionRunEntity).find({
+        where: { executionJobId: jobId },
+        order: { position: 'ASC' },
+      });
+
+    const purgedAt = async (jobId: string) =>
+      (
+        await db
+          .getRepository(ExecutionJobEntity)
+          .findOneByOrFail({ id: jobId })
+      ).outputPurgedAt;
+
+    it('clears the output of finished submissions past the retention period', async () => {
+      const jobId = await finished('accepted', 31);
+
+      expect(await jobs.purgeOutput()).toBeGreaterThanOrEqual(1);
+
+      const runs = await runsOf(jobId);
+      expect(runs).toHaveLength(2);
+      for (const run of runs) {
+        expect(run).toMatchObject({
+          stdout: null,
+          stderr: null,
+          compileOutput: null,
+          errorDetails: null,
+        });
+        expect(run.status).toBeDefined();
+        expect(run.timeMs).not.toBeNull();
+      }
+      expect(await purgedAt(jobId)).toBeInstanceOf(Date);
+    });
+
+    it('keeps recent output and the output of submissions still in progress', async () => {
+      const recent = await finished('rejected', 29);
+      const inReview = await finished('awaiting_review', 60);
+      const assessing = await finished('assessing', 60);
+
+      await jobs.purgeOutput();
+
+      for (const jobId of [recent, inReview, assessing]) {
+        expect(await purgedAt(jobId)).toBeNull();
+        expect((await runsOf(jobId))[0].stdout).toBe('0\n');
+      }
+    });
+
+    it('follows the configured retention period', async () => {
+      const jobId = await finished('failed', 8);
+
+      await executionJobsService(db, bus, {
+        outputRetentionMs: 7 * DAY_MS,
+      }).purgeOutput();
+
+      expect(await purgedAt(jobId)).toBeInstanceOf(Date);
+    });
+
+    it('works through every due job in batches', async () => {
+      const due = [
+        await finished('accepted', 40, 'batched'),
+        await finished('cancelled', 41, 'batched'),
+        await finished('rejected', 42, 'batched'),
+      ];
+
+      const purged = await executionJobsService(db, bus, {
+        purgeBatchSize: 1,
+      }).purgeOutput();
+
+      expect(purged).toBeGreaterThanOrEqual(3);
+      for (const jobId of due) {
+        expect(await purgedAt(jobId)).toBeInstanceOf(Date);
+      }
+      expect(await jobs.purgeOutput()).toBe(0);
+    });
+
+    it('purges each job once when several instances run at the same time', async () => {
+      const due = await Promise.all(
+        Array.from({ length: 4 }, (_, i) =>
+          finished('accepted', 50, `parallel-${i}`),
+        ),
+      );
+
+      const counts = await Promise.all(
+        Array.from({ length: 3 }, () =>
+          executionJobsService(db, bus, { purgeBatchSize: 2 }).purgeOutput(),
+        ),
+      );
+
+      expect(counts.reduce((sum, count) => sum + count, 0)).toBe(4);
+      for (const jobId of due) {
+        expect(await purgedAt(jobId)).toBeInstanceOf(Date);
+      }
+    });
+  });
 });

@@ -130,6 +130,22 @@ describe('RabbitMQ messaging', () => {
 
     expect(message.properties.messageId).toBe('garbage');
   });
+
+  it('reports the messages waiting in its dead-letter queues', async () => {
+    await inspector.purgeQueue(deadLetterQueue(queue));
+    expect(await service.checkDeadLetters()).toEqual({});
+
+    for (const messageId of ['first', 'second']) {
+      inspector.sendToQueue(queue, Buffer.from('not json'), { messageId });
+    }
+
+    await expect(
+      until(async () => {
+        const waiting = await service.checkDeadLetters();
+        return waiting[deadLetterQueue(queue)] === 2 ? waiting : undefined;
+      }),
+    ).resolves.toEqual({ [deadLetterQueue(queue)]: 2 });
+  });
 });
 
 describe('RabbitMQ draining', () => {

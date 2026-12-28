@@ -77,6 +77,8 @@ export function executionJobsService(
     retryBaseDelayMs: 15_000,
     maxLeaseMs: 7_200_000,
     sweepBatchSize: 50,
+    outputRetentionMs: 2_592_000_000,
+    purgeBatchSize: 500,
     ...settings,
   });
 }
