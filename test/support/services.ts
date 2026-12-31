@@ -143,6 +143,7 @@ export function contestParticipationService(
     db.getRepository(ContestSubmissionEntity),
     submissionsService(db, bus),
     submissionHistoryService(db),
+    exercisesService(db),
   );
 }
 
