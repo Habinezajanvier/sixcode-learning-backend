@@ -11,6 +11,7 @@ import {
   ContestSubmissionEntity,
 } from '@/database/models/contests.models';
 import { AuthModule } from '../auth/auth.module';
+import { ExercisesModule } from '../exercises/exercises.module';
 import { SubmissionsModule } from '../submissions/submissions.module';
 import { ContestLeaderboardService } from './contest-leaderboard.service';
 import { ContestParticipationController } from './contest-participation.controller';
@@ -32,6 +33,7 @@ import { LeaderboardListener } from './leaderboard-listener.service';
       ContestEventEntity,
     ]),
     AuthModule,
+    ExercisesModule,
     SubmissionsModule,
   ],
   controllers: [ContestsController, ContestParticipationController],

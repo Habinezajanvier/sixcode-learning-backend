@@ -34,6 +34,7 @@ import {
   publicationErrors,
 } from './contest-publication';
 import {
+  EXERCISES_REVEALED,
   SCHEDULED_STATUSES,
   scheduledStatus,
   scheduleErrors,
@@ -97,11 +98,6 @@ const FINALIZE_ENDED = `
 const LISTED = Object.values(ContestStatus).filter(
   (status) => status !== ContestStatus.DRAFT,
 );
-const EXERCISES_REVEALED = [
-  ContestStatus.ACTIVE,
-  ContestStatus.ENDED,
-  ContestStatus.FINALIZED,
-];
 @Injectable()
 export class ContestsService {
   constructor(

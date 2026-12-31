@@ -1,4 +1,8 @@
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { DataSource } from 'typeorm';
 
 import {
@@ -166,6 +170,10 @@ describe('contest submissions', () => {
     ids.reviewed = await exercise(
       'Reviewed reverse',
       await profile('Reviewed', ', requires_manual_review', ', true'),
+    );
+    await insert(
+      `INSERT INTO exercise_files (exercise_id, file_path, content, is_entry_point) VALUES ($1, 'main.py', '# reverse the input', true)`,
+      [ids.automatic],
     );
   });
 
@@ -383,6 +391,60 @@ describe('contest submissions', () => {
       await expect(
         participation.findSubmission(learner, other.contestId, created.id),
       ).rejects.toThrow(NotFoundException);
+    });
+  });
+
+  describe('exercise view', () => {
+    it('opens a contest-only exercise with its starter files and languages', async () => {
+      const { contestId, automatic } = await contest();
+      const learner = await competitor(contestId);
+
+      await expect(
+        participation.findExercise(learner, contestId, automatic),
+      ).resolves.toMatchObject({
+        id: automatic,
+        maximumScore: 100,
+        exercise: {
+          id: ids.automatic,
+          visibility: 'contest_only',
+          languages: [
+            { isDefault: true, executionProfile: { language: 'python' } },
+          ],
+          files: [{ filePath: 'main.py', content: '# reverse the input' }],
+        },
+      });
+    });
+
+    it('opens exercises only for registered learners once the contest starts', async () => {
+      const upcoming = await contest({
+        start_at: minutes(30),
+        status: 'published',
+      });
+      const learner = await competitor(upcoming.contestId);
+      const { contestId, automatic } = await contest();
+
+      await expect(
+        participation.findExercise(
+          learner,
+          upcoming.contestId,
+          upcoming.automatic,
+        ),
+      ).rejects.toThrow(
+        new ForbiddenException('This contest has not started yet'),
+      );
+      await expect(
+        participation.findExercise('outsider', contestId, automatic),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('rejects an exercise from another contest', async () => {
+      const { contestId } = await contest();
+      const other = await contest();
+      const learner = await competitor(contestId);
+
+      await expect(
+        participation.findExercise(learner, contestId, other.automatic),
+      ).rejects.toThrow(new NotFoundException('Contest exercise not found'));
     });
   });
 });

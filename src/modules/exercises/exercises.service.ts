@@ -220,7 +220,30 @@ export class ExercisesService {
   }
 
   async findOne(id: string, user: AuthUser) {
-    const qb = this.exerciseRepo
+    const qb = this.detailQuery(id);
+
+    if (!hasPermission(user, Permission.ACADEMY)) {
+      qb.andWhere(LEARNER_VISIBLE, LEARNER_VISIBLE_PARAMS);
+    }
+
+    const exercise = await qb.getOne();
+
+    if (!exercise) throw new NotFoundException('Exercise not found');
+
+    return exercise;
+  }
+
+  /** The exercise with its languages and files, whatever its visibility. */
+  async findDetail(id: string) {
+    const exercise = await this.detailQuery(id).getOne();
+
+    if (!exercise) throw new NotFoundException('Exercise not found');
+
+    return exercise;
+  }
+
+  private detailQuery(id: string) {
+    return this.exerciseRepo
       .createQueryBuilder('exercise')
       .leftJoinAndSelect('exercise.languages', 'language')
       .leftJoin('language.executionProfile', 'profile')
@@ -238,16 +261,6 @@ export class ExercisesService {
       .orderBy('language.position', 'ASC')
       .addOrderBy('language.createdAt', 'ASC')
       .addOrderBy('file.filePath', 'ASC');
-
-    if (!hasPermission(user, Permission.ACADEMY)) {
-      qb.andWhere(LEARNER_VISIBLE, LEARNER_VISIBLE_PARAMS);
-    }
-
-    const exercise = await qb.getOne();
-
-    if (!exercise) throw new NotFoundException('Exercise not found');
-
-    return exercise;
   }
 
   async update(id: string, dto: UpdateExerciseDto) {

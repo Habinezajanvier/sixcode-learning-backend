@@ -29,6 +29,7 @@ import { EnrollmentEntity } from '@/database/models/progress.models';
 import { isUniqueViolation } from '@/helpers/database-error.helper';
 import { paginate } from '@/helpers/pagination.helper';
 import { findOneOrFail } from '@/helpers/repository.helper';
+import { ExercisesService } from '../exercises/exercises.service';
 import { SubmissionHistoryService } from '../submissions/submission-history.service';
 import { SubmissionsService } from '../submissions/submissions.service';
 import { inviteCodeMatches } from './contest-invites';
@@ -37,6 +38,7 @@ import { COMPETING } from './contest-transitions';
 import { displayProfile, type Learner } from './contest-learner';
 import {
   clockStart,
+  EXERCISES_REVEALED,
   participantDeadline,
   scheduledStatus,
 } from './contest-schedule';
@@ -65,6 +67,8 @@ export class ContestParticipationService {
     private readonly submissionsService: SubmissionsService,
 
     private readonly history: SubmissionHistoryService,
+
+    private readonly exercisesService: ExercisesService,
   ) {}
 
   register(learner: Learner, contestId: string, inviteCode?: string) {
@@ -355,6 +359,41 @@ export class ContestParticipationService {
       deadlineAt: participant.deadlineAt,
       disqualificationReason: participant.disqualificationReason,
       serverTime: new Date(),
+    };
+  }
+
+  async findExercise(
+    learnerReference: string,
+    contestId: string,
+    contestExerciseId: string,
+  ) {
+    const manager = this.contestRepo.manager;
+    const contest = await manager.findOneBy(ContestEntity, {
+      id: contestId,
+      status: Not(ContestStatus.DRAFT),
+    });
+
+    if (!contest) throw new NotFoundException('Contest not found');
+
+    await this.findCompetingParticipant(manager, contestId, learnerReference);
+
+    if (!EXERCISES_REVEALED.includes(scheduledStatus(contest, new Date()))) {
+      throw new ForbiddenException('This contest has not started yet');
+    }
+
+    const contestExercise = await findOneOrFail(
+      manager.getRepository(ContestExerciseEntity),
+      { where: { id: contestExerciseId, contestId } },
+      'Contest exercise',
+    );
+
+    return {
+      id: contestExercise.id,
+      position: contestExercise.position,
+      maximumScore: contestExercise.maximumScore,
+      exercise: await this.exercisesService.findDetail(
+        contestExercise.exerciseId,
+      ),
     };
   }
 

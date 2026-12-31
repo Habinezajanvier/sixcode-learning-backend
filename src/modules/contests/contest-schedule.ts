@@ -43,6 +43,12 @@ export const SCHEDULED_STATUSES = [
   ContestStatus.ACTIVE,
 ];
 
+export const EXERCISES_REVEALED = [
+  ContestStatus.ACTIVE,
+  ContestStatus.ENDED,
+  ContestStatus.FINALIZED,
+];
+
 export function scheduledStatus(
   contest: Pick<
     ContestEntity,

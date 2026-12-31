@@ -55,6 +55,19 @@ export class ContestParticipationController {
     return this.participationService.withdraw(learner, id);
   }
 
+  @Get('exercises/:contestExerciseId')
+  findExercise(
+    @CurrentUser('id') learner: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('contestExerciseId', ParseUUIDPipe) contestExerciseId: string,
+  ) {
+    return this.participationService.findExercise(
+      learner,
+      id,
+      contestExerciseId,
+    );
+  }
+
   @Post('submissions')
   @RateLimit('submissions')
   @ApiHeader({
